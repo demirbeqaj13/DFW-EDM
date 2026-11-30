@@ -20,11 +20,12 @@ import json
 import os
 import re
 import sys
+import unicodedata
 import urllib.error
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date, timedelta
-from urllib.parse import urljoin, urlparse
+from urllib.parse import unquote, urljoin, urlparse
 
 import anthropic
 
@@ -940,7 +941,7 @@ def are_duplicate_events(a, b, generic_images):
             and not _is_index_url(a.get("direct"))):
         return True
     img_a, img_b = a.get("image"), b.get("image")
-    if img_a and img_a == img_b and img_a not in generic_images:
+    if img_a and img_b and _flyer_key(img_a) == _flyer_key(img_b) and img_a not in generic_images:
         return True
     name_a = re.sub(r"[^a-z0-9]", "", (a.get("artist") or "").lower())
     name_b = re.sub(r"[^a-z0-9]", "", (b.get("artist") or "").lower())
@@ -949,7 +950,37 @@ def are_duplicate_events(a, b, generic_images):
         return True
     # Same acts billed in a different order ("Ben Nicky + Vini Vici" vs
     # "Vini Vici + Ben Nicky").
-    return len(_name_words(a.get("artist"))) >= 2 and _name_words(a.get("artist")) == _name_words(b.get("artist"))
+    if len(_name_words(a.get("artist"))) >= 2 and _name_words(a.get("artist")) == _name_words(b.get("artist")):
+        return True
+    # The same act with the occasion worded differently ("NYE : me n ü" vs
+    # "me n ü on New Years Eve").
+    words_a, words_b = _show_words(a.get("artist")), _show_words(b.get("artist"))
+    return bool(words_a) and words_a == words_b and len("".join(words_a)) >= 3
+
+
+# Words that describe the night rather than the act.
+_OCCASION_WORDS = {"nye", "new", "year", "years", "eve", "on", "at", "the", "night", "s", "party", "edition"}
+
+
+def _show_words(artist):
+    """The act's name as words: accents dropped ("ü" -> "u"), billing and
+    occasion words removed."""
+    plain = unicodedata.normalize("NFKD", artist or "").encode("ascii", "ignore").decode()
+    return frozenset(w for w in re.findall(r"[a-z0-9]+", plain.lower())
+                     if w not in _BILLING_WORDS and w not in _OCCASION_WORDS)
+
+
+def _flyer_key(url):
+    """The flyer's underlying image address, so the same image served through
+    different resizing wrappers (Eventbrite's /_next/image?url=...) matches."""
+    url = url or ""
+    for _ in range(4):  # nested percent-encoding
+        decoded = unquote(url)
+        if decoded == url:
+            break
+        url = decoded
+    inner = url[url.rfind("http"):] if "http" in url else url
+    return re.sub(r"[?#].*$", "", inner).lower()
 
 
 _BILLING_WORDS = {"x", "b2b", "and", "w", "with", "feat", "ft", "presents", "vs"}
