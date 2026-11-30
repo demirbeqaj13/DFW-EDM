@@ -20,11 +20,12 @@ import json
 import os
 import re
 import sys
+import unicodedata
 import urllib.error
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date, timedelta
-from urllib.parse import urljoin, urlparse
+from urllib.parse import unquote, urljoin, urlparse
 
 import anthropic
 
@@ -461,7 +462,8 @@ TASK:
    FINDING shows but are never the "direct" link: follow them to the show's own ticket page. SILO and
    Ductwork sell on Eventim / SeeTickets (wl.eventim.us/event/<NAME>/<id>; old wl.seetickets.us links work too);
    It'll Do Club sells on
-   Eventbrite (eventbrite.com/e/...-<id>).
+   Eventbrite (eventbrite.com/e/...-<id>); The Bomb Factory, its Studio and the Longhorn Ballroom
+   sell on AXS (axs.com/events/<id>/...).
    YEARS: calendars often show a date with no year ("Sat, Feb 28"). Take the year from the page
    itself or the show's ticket page; a date that has already passed this year is a PAST show -- leave
    it out, never move it to next year. Report the weekday the listing shows in "weekday".
@@ -940,7 +942,7 @@ def are_duplicate_events(a, b, generic_images):
             and not _is_index_url(a.get("direct"))):
         return True
     img_a, img_b = a.get("image"), b.get("image")
-    if img_a and img_a == img_b and img_a not in generic_images:
+    if img_a and img_b and _flyer_key(img_a) == _flyer_key(img_b) and img_a not in generic_images:
         return True
     name_a = re.sub(r"[^a-z0-9]", "", (a.get("artist") or "").lower())
     name_b = re.sub(r"[^a-z0-9]", "", (b.get("artist") or "").lower())
@@ -949,7 +951,49 @@ def are_duplicate_events(a, b, generic_images):
         return True
     # Same acts billed in a different order ("Ben Nicky + Vini Vici" vs
     # "Vini Vici + Ben Nicky").
-    return len(_name_words(a.get("artist"))) >= 2 and _name_words(a.get("artist")) == _name_words(b.get("artist"))
+    if len(_name_words(a.get("artist"))) >= 2 and _name_words(a.get("artist")) == _name_words(b.get("artist")):
+        return True
+    # The same headliner, billed with and without the rest of the lineup
+    # ("RIOT, SPAG, Hekler, MY BAD" vs "RIOT - DJ Duo").
+    head_a, head_b = _headliner(a.get("artist")), _headliner(b.get("artist"))
+    if head_a and head_a == head_b and len("".join(head_a)) >= 4:
+        return True
+    # The same act with the occasion worded differently ("NYE : me n ü" vs
+    # "me n ü on New Years Eve").
+    words_a, words_b = _show_words(a.get("artist")), _show_words(b.get("artist"))
+    return bool(words_a) and words_a == words_b and len("".join(words_a)) >= 3
+
+
+# Words that describe the night rather than the act.
+_OCCASION_WORDS = {"nye", "new", "year", "years", "eve", "on", "at", "the", "night", "s", "party", "edition"}
+
+
+def _show_words(artist):
+    """The act's name as words: accents dropped ("ü" -> "u"), billing and
+    occasion words removed."""
+    plain = unicodedata.normalize("NFKD", artist or "").encode("ascii", "ignore").decode()
+    return frozenset(w for w in re.findall(r"[a-z0-9]+", plain.lower())
+                     if w not in _BILLING_WORDS and w not in _OCCASION_WORDS)
+
+
+def _headliner(artist):
+    """The first act on the bill, as words (see _show_words)."""
+    first = re.split(r"\s*(?:,|\+|&|\s[-–—]\s|:|\(|\|)\s*|\s+(?:b2b|x|w/|with|ft\.?|feat\.?|presents|vs\.?)\s+",
+                     artist or "", maxsplit=1, flags=re.I)[0]
+    return _show_words(first)
+
+
+def _flyer_key(url):
+    """The flyer's underlying image address, so the same image served through
+    different resizing wrappers (Eventbrite's /_next/image?url=...) matches."""
+    url = url or ""
+    for _ in range(4):  # nested percent-encoding
+        decoded = unquote(url)
+        if decoded == url:
+            break
+        url = decoded
+    inner = url[url.rfind("http"):] if "http" in url else url
+    return re.sub(r"[?#].*$", "", inner).lower()
 
 
 _BILLING_WORDS = {"x", "b2b", "and", "w", "with", "feat", "ft", "presents", "vs"}
@@ -1026,6 +1070,11 @@ def dedupe_events(events, generic_images):
         for field in ("image", "stubhub", "focus", "focus_src", "stubhub_checked", "image_checked"):
             if not match.get(field) and e.get(field):
                 match[field] = e[field]
+        # An artist photo pulled from a listing site (".../performer-image-...")
+        # loses to the other copy's actual event flyer.
+        if "performer" in (match.get("image") or "") and e.get("image") and "performer" not in e["image"]:
+            match["image"] = e["image"]
+            match["focus"], match["focus_src"] = e.get("focus"), e.get("focus_src")
         # Prefer the copy that links to the show's own page over a venue's
         # generic events page.
         if _is_index_url(match.get("direct")) and e.get("direct") and not _is_index_url(e.get("direct")):
@@ -1401,6 +1450,7 @@ def fill_event_images(events, venue_images):
 # three, it points at the venue's own events page -- never a listing site.
 _SEETICKETS_EVENT_LINK = re.compile(
     r"https?://wl\.(?:seetickets|eventim)\.us/event/[^\"'\s<>/\\]+/\d+[^\"'\s<>\\]*", re.I)
+_AXS_EVENT_LINK = re.compile(r"https?://(?:www\.)?axs\.com/events/\d+(?:/[^\"'\s<>?#\\]*)?", re.I)
 OFFICIAL_TICKET_LINKS = {
     # Disco Presents venues: SeeTickets, now also its owner Eventim's white label.
     "silo": {
@@ -1413,6 +1463,22 @@ OFFICIAL_TICKET_LINKS = {
         "event": _SEETICKETS_EVENT_LINK,
         "listings": ["https://wl.seetickets.us/DiscoPresents-Ductwork", "https://linktr.ee/ductworkdallas"],
         "fallback": "https://wl.seetickets.us/DiscoPresents-Ductwork",
+    },
+    # AXS venues: The Bomb Factory, its Studio, and the Longhorn Ballroom.
+    "bombfactory": {
+        "event": _AXS_EVENT_LINK,
+        "listings": ["https://www.thebombfactory.com/events"],
+        "fallback": "https://www.thebombfactory.com/events",
+    },
+    "studiofactory": {
+        "event": _AXS_EVENT_LINK,
+        "listings": ["https://www.thebombfactory.com/events"],
+        "fallback": "https://www.thebombfactory.com/events",
+    },
+    "longhorn": {
+        "event": _AXS_EVENT_LINK,
+        "listings": ["https://www.axs.com/venues/130950", "https://www.longhornballroom.com/"],
+        "fallback": "https://www.axs.com/venues/130950",
     },
     "itlldo": {
         "event": re.compile(r"https?://(?:www\.)?eventbrite\.com/e/[^\"'\s<>?#\\]*?\d{9,}", re.I),
