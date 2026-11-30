@@ -58,6 +58,9 @@ VENUES = {
     "villagebeach": {"name": "The Village Beach Club", "address": "5670 Village Glen Dr, Dallas, TX 75206", "site": "https://villagebeachclub.com/event-calendar/"},
     "shyboy": {"name": "Shyboy Hi-Fi", "address": "1313 Main St, Dallas, TX 75202", "site": "https://shyboyhifi.com/"},
     "clubdedior": {"name": "Club De Dior", "address": "3650 N Buckner Blvd, Dallas, TX", "site": "https://www.instagram.com/portalafterhours/"},
+    # Mixed-genre hall (country, rock, Americana) that also hosts bass / EDM
+    # events, e.g. Pressure Fest (sd Presents), Dec 5 2026.
+    "longhorn": {"name": "Longhorn Ballroom", "address": "216 Corinth St, Dallas, TX", "site": "https://www.longhornballroom.com/"},
     "rubyroom": {"name": "Ruby Room", "address": "2625 Floyd St, Dallas, TX", "site": "https://www.instagram.com/sunset_sessionsdtx/"},
     # Akai: Japanese-themed nightclub downtown. Mostly hip hop / Top 40 nights,
     # plus promoter-run house / techno / bass nights (Louder House, Subshift,
@@ -75,7 +78,7 @@ VENUES = {
 # theater most nights, but it regularly books electronic acts (Seth David,
 # Chozen, The Floozies, Kučka) that its own page alone kept missing.
 HIGH_RISK_MIXED_GENRE_VENUES = ["dickies", "dosequis", "toyotamusic", "bombfactory", "studiofactory",
-                                "deepellumartco"]
+                                "deepellumartco", "longhorn"]
 
 # Venues that book a heavy mix of non-electronic acts (hip hop, country,
 # reality-TV-personality "DJ" sets, etc.) alongside real electronic artists.
@@ -103,6 +106,8 @@ VENUE_SECONDARY_SOURCES = {
     # Deep Ellum Art Co's electronic bookings (often via sd Presents) show up on
     # these listings before / when its own shows page doesn't.
     "deepellumartco": "https://www.songkick.com/venues/3651684-deep-ellum-art-company + https://www.songkick.com/venues/4609755-deep-ellum-art-co + https://www.jambase.com/venue/deep-ellum-art-company",
+    # Longhorn Ballroom sells on AXS; its AXS venue page lists every show.
+    "longhorn": "https://www.axs.com/venues/130950",
     # Portal After Hours (Club De Dior) sells through PNPresents / posh.vip and lists on RA.
     "clubdedior": "https://www.instagram.com/portalafterhours/ + posh.vip and ra.co listings for \"Portal After Hours\"",
     # Akai's electronic nights are booked by outside promoters and show up on
