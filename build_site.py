@@ -701,7 +701,7 @@ shows the latest version. Questions: send {CONTACT}.</p>
 # Concert halls, arenas, pavilions and festival grounds (the
 # /dallas-edm-concerts/ page) -- as opposed to clubs and after-hours rooms.
 CONCERT_VENUES = {"silo", "bombfactory", "studiofactory", "deepellumartco", "toyotamusic",
-                  "dosequis", "dickies", "fairpark", "pantherisland"}
+                  "dosequis", "dickies", "fairpark", "pantherisland", "longhorn"}
 
 
 # Old addresses that now live elsewhere. GitHub Pages can't send real
