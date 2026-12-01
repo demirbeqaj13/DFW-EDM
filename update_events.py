@@ -1768,7 +1768,7 @@ def verify_event_dates(events, filed):
     #    research only; not kept, since filing can shift the date later).
     for e in events:
         want = _weekday_index(e.pop("weekday", None))
-        if want is None or not e.get("date") or filed:
+        if want is None or not e.get("date") or filed or e.get("owner_corrected"):
             continue
         d = date.fromisoformat(e["date"])
         if d.weekday() == want:
@@ -1783,7 +1783,8 @@ def verify_event_dates(events, filed):
                 break
 
     # 2. The date on the show's own ticket page.
-    check = [e for e in events if e not in drop and e.get("date") and e["date"] >= today.isoformat()
+    check = [e for e in events if e not in drop and not e.get("owner_corrected")
+             and e.get("date") and e["date"] >= today.isoformat()
              and e.get("direct") and not _is_index_url(e["direct"]) and not _NON_EVENT_LINK.search(e["direct"])]
     with ThreadPoolExecutor(OG_FETCH_WORKERS) as pool:
         found = list(pool.map(lambda e: page_start_date(e["direct"]), check))
@@ -1830,6 +1831,27 @@ def detect_free_shows(events):
         e["free"] = True
     if found:
         print("Marked free from their ticket pages: " + ", ".join(f'{e["artist"]} ({e["date"]})' for e in found))
+
+
+# Corrections the site owner made by hand (e.g. a show moved), applied on
+# every run so research reading stale listings can't undo them. Each entry
+# matches a show by venue, a lowercase piece of its name and its old date,
+# and sets the given fields.
+OWNER_CORRECTIONS = [
+    # HEYZ at Deep Ellum Art Co moved from Dec 4, 2026 to Jan 8, 2027 (per its Opendate page).
+    {"venue": "deepellumartco", "name": "heyz", "date": "2026-12-04",
+     "set": {"date": "2027-01-08", "direct": "https://app.opendate.io/e/heyz-december-04-2026-747723"}},
+]
+
+
+def apply_owner_corrections(events):
+    for fix in OWNER_CORRECTIONS:
+        for e in events:
+            if (e.get("venue") == fix["venue"] and e.get("date") == fix["date"]
+                    and fix["name"] in (e.get("artist") or "").lower()):
+                e.update(fix["set"])
+                e["owner_corrected"] = True  # verify_event_dates() leaves it alone
+                print(f'Owner correction: {e.get("artist")} -> {fix["set"]}')
 
 
 GENRE_LOOKUP_SYSTEM_PROMPT = f"""You classify electronic music acts playing in Dallas-Fort Worth.
@@ -2018,6 +2040,7 @@ def maintenance_only(client):
             "venue_images": current_venue_images() or VENUE_FALLBACK_IMAGES}
     fix_direct_links(data["events"])
     fix_post_links(data["events"])
+    apply_owner_corrections(data["events"])
     data["events"] = verify_event_dates(data["events"], filed=True)
     detect_free_shows(data["events"])
     data["events"] = dedupe_events(data["events"], set(data["venue_images"].values()))
@@ -2049,6 +2072,7 @@ def main():
     data["events"] = drop_undated_non_weekly(data["events"])
     fix_direct_links(data["events"])
     fix_post_links(data["events"])
+    apply_owner_corrections(data["events"])
     data["events"] = verify_event_dates(data["events"], filed=False)
     detect_free_shows(data["events"])
     data["events"] = file_late_shows_under_night_before(data["events"])
