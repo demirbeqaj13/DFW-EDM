@@ -958,6 +958,10 @@ def are_duplicate_events(a, b, generic_images):
     head_a, head_b = _headliner(a.get("artist")), _headliner(b.get("artist"))
     if head_a and head_a == head_b and len("".join(head_a)) >= 4:
         return True
+    # A shared act at the same venue and night: an early set billed as its
+    # own listing ("SOUND ADVICE | RICH MEDINA" and "Rich Medina + JT Donaldson").
+    if _acts(a.get("artist")) & _acts(b.get("artist")):
+        return True
     # The same act with the occasion worded differently ("NYE : me n ü" vs
     # "me n ü on New Years Eve").
     words_a, words_b = _show_words(a.get("artist")), _show_words(b.get("artist"))
@@ -980,6 +984,14 @@ def _show_words(artist):
     plain = unicodedata.normalize("NFKD", artist or "").encode("ascii", "ignore").decode()
     return frozenset(w for w in re.findall(r"[a-z0-9]+", plain.lower())
                      if w not in _BILLING_WORDS and w not in _OCCASION_WORDS)
+
+
+def _acts(artist):
+    """Each act on the bill as a set of words (acts of 4+ letters only)."""
+    parts = re.split(r"\s*(?:,|\+|&|\||/|;|\s[-–—]\s|:|\(|\))\s*|\s+(?:b2b|x|w/|with|and|ft\.?|feat\.?|presents|vs\.?)\s+",
+                     artist or "", flags=re.I)
+    return {_show_words(p) for p in parts
+            if len(re.sub(r"[^a-z0-9]", "", unicodedata.normalize("NFKD", p).lower())) >= 4 and _show_words(p)}
 
 
 def _headliner(artist):
@@ -1203,7 +1215,7 @@ def is_acceptable_flyer(e, img, generic):
     if not img or img in generic:
         return False
     # Listing sites' generated cards and artist photos aren't the show's flyer.
-    if _NON_EVENT_LINK.search(img) or re.search(r"og-cards|performer-image|supabase\.co", img, re.I):
+    if _LISTING_IMAGE.search(img):
         return False
     event_id = seetickets_event_id(e.get("direct"))
     if event_id and "cdn.vor.us" in img:
@@ -1654,10 +1666,14 @@ def fix_direct_links(events):
 
 # Links that never open a show's own page: site searches, general listing
 # sites, and ticket-site search results. Research sometimes lands on these.
-_NON_EVENT_LINK = re.compile(
-    r"(wafform\.aspx|[?&](_act=search|search=|q=)|/search\b|19hz\.info|do214\.com|jambase\.com|"
-    r"concertfix\.com|concerts50\.com|nextlvlevent\.com|dallas-tx\.events|extrachill\.com|nightout\.com|"
-    r"tixel\.com|songkick\.com|bandsintown\.com|discotech\.me|eventworld\.com|edmtrain\.com)", re.I)
+_LISTING_SITES = (r"19hz\.info|do214\.com|jambase\.com|concertfix\.com|concerts50\.com|nextlvlevent\.com|"
+                  r"dallas-tx\.events|extrachill\.com|nightout\.com|tixel\.com|songkick\.com|bandsintown\.com|"
+                  r"discotech\.me|eventworld\.com|edmtrain\.com")
+_NON_EVENT_LINK = re.compile(rf"(wafform\.aspx|[?&](_act=search|search=|q=)|/search\b|{_LISTING_SITES})", re.I)
+# Images from listing sites (their generated cards and artist photos). Only
+# the host / path counts here: image URLs carry "&q=75"-style quality
+# settings, so the search-page test above doesn't apply to them.
+_LISTING_IMAGE = re.compile(rf"({_LISTING_SITES}|og-cards|performer-image|supabase\.co)", re.I)
 
 # Venues that post each night as its own page on their website. The link must
 # be one of those real posts -- read off the venue's news pages, matched on the
