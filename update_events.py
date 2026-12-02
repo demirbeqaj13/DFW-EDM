@@ -15,6 +15,7 @@ Run manually to test:
 """
 
 import base64
+import hashlib
 import html
 import json
 import os
@@ -30,7 +31,8 @@ from urllib.parse import unquote, urljoin, urlparse
 import anthropic
 
 MODEL = "claude-sonnet-5"
-OUTPUT_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "events.js")
+SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
+OUTPUT_PATH = os.path.join(SCRIPT_DIR, "events.js")
 # Raw JSON snapshot of the last successful run, committed to the repo alongside
 # events.js. Read back in on the next run so a transient research miss (a venue
 # page that failed to load, an event the model ran out of budget to re-verify)
@@ -746,6 +748,8 @@ def build_events_js(data: dict) -> str:
     last_updated = data.get("last_updated", date.today().isoformat())
 
     venue_images = data.get("venue_images", VENUE_FALLBACK_IMAGES)
+    # Dark transparent logos are shown from their light-backed copy.
+    shown = lambda url: data.get("logo_copies", {}).get(url, url)
 
     lines = []
     lines.append(f'const LAST_UPDATED = "{last_updated}";')
@@ -754,7 +758,7 @@ def build_events_js(data: dict) -> str:
     for key, v in VENUES.items():
         parts = [f'name: {js_str(v["name"])}', f'address: {js_str(v["address"])}', f'site: {js_str(v["site"])}']
         # Venue-level image the page swaps in if an event's own flyer fails to load.
-        parts.append(f'image: {js_str(venue_images.get(key))}')
+        parts.append(f'image: {js_str(shown(venue_images.get(key)))}')
         if v.get("closed"):
             parts.append("closed: true")
         if key in NO_RESALE_VENUES:
@@ -781,7 +785,7 @@ def build_events_js(data: dict) -> str:
             f'  {{ artist: {js_str(e["artist"])}, venue: {js_str(venue_key)}, '
             f'date: {js_str(e.get("date"))}, time: {js_str(e.get("time"))}, '
             f'genre: {js_str(e.get("genre"))}, direct: {js_str(e["direct"])}, '
-            f'image: {js_str(e.get("image") or venue_images.get(venue_key))}'
+            f'image: {js_str(shown(e.get("image") or venue_images.get(venue_key)))}'
         )
         if e.get("focus") and e.get("image"):
             obj += f', focus: {js_str(e["focus"])}'
@@ -1952,6 +1956,116 @@ def fix_site_links(events):
               f"linked to their own page, the rest to the venue's site.")
 
 
+# Shyboy has no page per show, but its homepage shows each night's flyer next
+# to the night's name. fill_site_flyers() gives a show without a flyer the
+# image right before its name there (cards put the image above the title),
+# else just after it. An image claimed by two shows is used for neither.
+_PAGE_IMAGE = re.compile(r'https?://[^\s"\'<>]+?\.(?:jpe?g|png|webp|avif)(?:\?[^\s"\'<>]*)?', re.I)
+
+
+def _headline_words(artist):
+    first = re.split(r"\s*(?:\||\+|&|,|:|\(|\s[-–—]\s)\s*|\s+(?:b2b|w/|with|ft\.?|feat\.?|presents)\s+",
+                     artist or "", maxsplit=1, flags=re.I)[0]
+    return re.findall(r"[A-Za-z0-9]+", unicodedata.normalize("NFKD", first).encode("ascii", "ignore").decode())
+
+
+def site_flyer(page, artist, skip):
+    words = _headline_words(artist)
+    if not words or len("".join(words)) < 4:
+        return None
+    # The name as it appears on the page, allowing tags / punctuation between words.
+    name = re.compile(r"(?:\W|<[^>]*>)+".join(re.escape(w) for w in words), re.I)
+    images = [(m.start(), m.group(0)) for m in _PAGE_IMAGE.finditer(page)
+              if m.group(0).split("?")[0] not in skip]
+    for hit in name.finditer(page):
+        before = [(pos, url) for pos, url in images if hit.start() - 2500 < pos < hit.start()]
+        after = [(pos, url) for pos, url in images if hit.end() < pos < hit.end() + 1500]
+        if before:
+            return max(before)[1]
+        if after:
+            return min(after)[1]
+    return None
+
+
+def fill_site_flyers(events, venue_images):
+    generic = set(venue_images.values())
+    skip = {u.split("?")[0] for u in generic if u}
+    for venue, rules in VENUE_SITE_PAGES.items():
+        todo = [e for e in events if e.get("venue") == venue and e.get("date") and needs_flyer(e, generic)]
+        if not todo:
+            continue
+        with ThreadPoolExecutor(OG_FETCH_WORKERS) as pool:
+            page = "\n".join(p for p, _ in pool.map(fetch_html, rules["listings"]) if p)
+        page = html.unescape(page).replace("\\/", "/")
+        picks = {id(e): site_flyer(page, e.get("artist"), skip) for e in todo}
+        counts = {}
+        for url in picks.values():
+            if url:
+                counts[url] = counts.get(url, 0) + 1
+        found = 0
+        for e in todo:
+            url = picks[id(e)]
+            if url and counts[url] == 1 and is_acceptable_flyer(e, url, generic):
+                e["image"] = url
+                found += 1
+        print(f"{VENUES[venue]['name']} flyers: found {found} of {len(todo)} on its own pages.")
+
+
+# A logo that's dark artwork on a transparent background disappears on the
+# cards' black image box. readable_venue_logos() saves a copy of such a logo
+# on a light square in the repo (img/venues/) and the site shows that copy.
+VENUE_LOGO_DIR = "img/venues"
+
+
+def readable_logo(key, url):
+    try:
+        import cv2
+        import numpy as np
+    except ImportError:
+        return None
+    rel = f"{VENUE_LOGO_DIR}/{key}-{hashlib.sha1(url.encode()).hexdigest()[:8]}.png"
+    if os.path.exists(os.path.join(SCRIPT_DIR, rel)):
+        return rel
+    try:
+        req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
+        with urllib.request.urlopen(req, timeout=OG_FETCH_TIMEOUT) as resp:
+            raw = resp.read(FACE_IMAGE_MAX_BYTES)
+        img = cv2.imdecode(np.frombuffer(raw, np.uint8), cv2.IMREAD_UNCHANGED)
+    except Exception as exc:
+        print(f"Venue logo: could not load {url}: {exc}", file=sys.stderr)
+        return None
+    if img is None or img.ndim != 3 or img.shape[2] != 4:
+        return None  # no transparency: it brings its own background
+    alpha = img[:, :, 3].astype(float) / 255
+    shown = alpha > 0.15
+    if shown.mean() < 0.01:
+        return None
+    luminance = (0.114 * img[:, :, 0] + 0.587 * img[:, :, 1] + 0.299 * img[:, :, 2])[shown].mean()
+    if luminance > 110:
+        return None  # light artwork: fine on black
+    h, w = img.shape[:2]
+    side = int(max(h, w) * 1.3)
+    canvas = np.full((side, side, 3), 244, np.float64)  # near-white square
+    y, x = (side - h) // 2, (side - w) // 2
+    region = canvas[y:y + h, x:x + w]
+    canvas[y:y + h, x:x + w] = region * (1 - alpha[..., None]) + img[:, :, :3] * alpha[..., None]
+    os.makedirs(os.path.join(SCRIPT_DIR, VENUE_LOGO_DIR), exist_ok=True)
+    cv2.imwrite(os.path.join(SCRIPT_DIR, rel), canvas.astype(np.uint8))
+    print(f"Venue logo: {key} is dark on transparent; saved a light-backed copy ({rel}).")
+    return rel
+
+
+def readable_venue_logos(venue_images):
+    """{original logo URL: repo copy to show instead} for dark transparent logos."""
+    out = {}
+    for key, url in venue_images.items():
+        if (url or "").startswith("http"):
+            rel = readable_logo(key, url)
+            if rel:
+                out[url] = rel
+    return out
+
+
 GENRE_LOOKUP_SYSTEM_PROMPT = f"""You classify electronic music acts playing in Dallas-Fort Worth.
 For each numbered act, decide which ONE of these genres best describes what they play NOW:
 {", ".join(MAIN_GENRES)}.
@@ -2117,11 +2231,15 @@ def current_venue_images():
 
 
 def write_outputs(data, today_str):
+    copies = dict(data.get("logo_copies") or {})
+    copies.update(readable_venue_logos(data.get("venue_images") or {}))
+    data["logo_copies"] = copies
     with open(OUTPUT_PATH, "w", encoding="utf-8") as f:
         f.write(build_events_js(data))
     with open(EVENTS_DATA_PATH, "w", encoding="utf-8") as f:
         json.dump(
-            {"last_updated": data.get("last_updated", today_str), "events": data["events"]},
+            {"last_updated": data.get("last_updated", today_str), "events": data["events"],
+             "logo_copies": data.get("logo_copies") or {}},
             f,
             ensure_ascii=False,
             indent=None,
@@ -2134,8 +2252,11 @@ def maintenance_only(client):
     for any flyer that needs it (one small API call per new flyer)."""
     with open(EVENTS_DATA_PATH, encoding="utf-8") as f:
         saved = json.load(f)
+    copies = saved.get("logo_copies") or {}
+    back = {v: k for k, v in copies.items()}  # events.js shows the copies; work with the originals
+    venue_images = {k: back.get(v, v) for k, v in (current_venue_images() or VENUE_FALLBACK_IMAGES).items()}
     data = {"last_updated": saved.get("last_updated"), "events": saved["events"],
-            "venue_images": current_venue_images() or VENUE_FALLBACK_IMAGES}
+            "venue_images": venue_images, "logo_copies": copies}
     fix_direct_links(data["events"])
     fix_site_links(data["events"])
     fix_post_links(data["events"])
@@ -2143,6 +2264,7 @@ def maintenance_only(client):
     data["events"] = verify_event_dates(data["events"], filed=True)
     detect_free_shows(data["events"])
     data["events"] = dedupe_events(data["events"], set(data["venue_images"].values()))
+    fill_site_flyers(data["events"], data["venue_images"])
     fill_event_images(data["events"], data["venue_images"])  # free page reads only, no API
     fill_focus(client, data["events"], data["venue_images"])
     print_usage_summary()
@@ -2178,6 +2300,12 @@ def main():
     detect_free_shows(data["events"])
     data["events"] = file_late_shows_under_night_before(data["events"])
     data["venue_images"] = venue_logo_images()
+    try:
+        with open(EVENTS_DATA_PATH, encoding="utf-8") as f:
+            data["logo_copies"] = json.load(f).get("logo_copies") or {}
+    except (OSError, ValueError):
+        data["logo_copies"] = {}
+    fill_site_flyers(data["events"], data["venue_images"])
     missing = fill_event_images(data["events"], data["venue_images"])
     skipped = [e for e in missing if checked_recently(e, "image_checked", IMAGE_LOOKUP_RECHECK_DAYS, today_str)]
     missing = [e for e in missing if not checked_recently(e, "image_checked", IMAGE_LOOKUP_RECHECK_DAYS, today_str)]
