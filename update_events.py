@@ -482,8 +482,8 @@ TASK:
 6b. SHYBOY HI-FI -- a downtown hi-fi listening bar that books DJ nights and residencies, many of them
    FREE (no ticket). Include its DJ / dance-music nights (house, techno, disco, dance, electronic) whether
    free or ticketed; besides its own site, check its Resident Advisor (ra.co) and ma.to listings. For a
-   free event set "free": true and use the event's own listing page (venue site, RA or ma.to event page,
-   copied verbatim) as "direct". Only set "free" when the listing actually says free / no cover.
+   free event set "free": true and use the event's own page on shyboyhifi.com (copied verbatim) as
+   "direct" -- not RA, ma.to or a listing site, which are only for finding nights. Only set "free" when the listing actually says free / no cover.
 6a. Weekly series are added by the script as fixed recurring cards -- do not include them
    in "events": Coba's Ritual Fridays / Voltage Saturdays, Portal After Hours (Club De Dior,
    Fridays & Saturdays) and Sunset Sessions (Ruby Room, Sundays). Specific dated shows at those
@@ -961,11 +961,17 @@ def are_duplicate_events(a, b, generic_images):
     # The same act with the occasion worded differently ("NYE : me n ü" vs
     # "me n ü on New Years Eve").
     words_a, words_b = _show_words(a.get("artist")), _show_words(b.get("artist"))
-    return bool(words_a) and words_a == words_b and len("".join(words_a)) >= 3
+    if words_a and words_a == words_b and len("".join(words_a)) >= 3:
+        return True
+    # The same bill written in a different order ("Pressure Fest w/ Distinct
+    # Motive, Eazybaked..." vs "Distinct Motive, EAZYBAKED... (Pressure Fest)").
+    small, big = sorted((words_a, words_b), key=len)
+    return len(small) >= 3 and len(small & big) / len(small) >= 0.8
 
 
 # Words that describe the night rather than the act.
-_OCCASION_WORDS = {"nye", "new", "year", "years", "eve", "on", "at", "the", "night", "s", "party", "edition"}
+_OCCASION_WORDS = {"nye", "new", "year", "years", "eve", "on", "at", "the", "night", "s", "party", "edition",
+                   "more", "plus", "special", "guests", "guest"}
 
 
 def _show_words(artist):
@@ -1195,6 +1201,9 @@ def is_acceptable_flyer(e, img, generic):
     image (cdn.vor.us) for a SeeTickets show must be under that show's own
     event ID -- otherwise it's another show's flyer or a site banner."""
     if not img or img in generic:
+        return False
+    # Listing sites' generated cards and artist photos aren't the show's flyer.
+    if _NON_EVENT_LINK.search(img) or re.search(r"og-cards|performer-image|supabase\.co", img, re.I):
         return False
     event_id = seetickets_event_id(e.get("direct"))
     if event_id and "cdn.vor.us" in img:
@@ -1647,7 +1656,8 @@ def fix_direct_links(events):
 # sites, and ticket-site search results. Research sometimes lands on these.
 _NON_EVENT_LINK = re.compile(
     r"(wafform\.aspx|[?&](_act=search|search=|q=)|/search\b|19hz\.info|do214\.com|jambase\.com|"
-    r"concertfix\.com|concerts50\.com|nextlvlevent\.com|dallas-tx\.events)", re.I)
+    r"concertfix\.com|concerts50\.com|nextlvlevent\.com|dallas-tx\.events|extrachill\.com|nightout\.com|"
+    r"tixel\.com|songkick\.com|bandsintown\.com|discotech\.me|eventworld\.com|edmtrain\.com)", re.I)
 
 # Venues that post each night as its own page on their website. The link must
 # be one of those real posts -- read off the venue's news pages, matched on the
@@ -1692,6 +1702,7 @@ def fix_post_links(events):
     for the venue's own page."""
     for e in events:
         if (e.get("venue") not in OFFICIAL_TICKET_LINKS and e.get("venue") not in VENUE_POST_PAGES
+                and e.get("venue") not in VENUE_SITE_PAGES
                 and _NON_EVENT_LINK.search(e.get("direct") or "")):
             e["direct"] = VENUES.get(e["venue"], {}).get("site") or e["direct"]
     today = date.today().isoformat()
@@ -1852,6 +1863,77 @@ def apply_owner_corrections(events):
                 e.update(fix["set"])
                 e["owner_corrected"] = True  # verify_event_dates() leaves it alone
                 print(f'Owner correction: {e.get("artist")} -> {fix["set"]}')
+
+
+# Venues whose own website has a page per show (with its promo image):
+# each show links to that page, found by matching the show's name against
+# the links on the venue's site; the flyer pass then takes the page's image.
+# A show with no page there links to the venue's site, never a listing site.
+VENUE_SITE_PAGES = {
+    "shyboy": {
+        "base": "https://shyboyhifi.com",
+        "listings": ["https://shyboyhifi.com/", "https://shyboyhifi.com/events",
+                     "https://shyboyhifi.com/calendar"],
+        "fallback": "https://shyboyhifi.com/",
+    },
+}
+_SITE_NAV = {"", "about", "contact", "menu", "events", "calendar", "privacy", "terms", "shop",
+             "reservations", "faq", "press", "visit", "home", "careers", "gallery"}
+
+
+def site_event_links(page, base):
+    """Links on a venue page that point to one of its own sub-pages."""
+    host = urlparse(base).netloc.replace("www.", "")
+    links = []
+    for href in re.findall(r'href=["\']([^"\'#]+)', html.unescape(page or "")):
+        url = urljoin(base + "/", href).split("?")[0].rstrip("/")
+        parts = urlparse(url)
+        if parts.netloc.replace("www.", "") != host:
+            continue
+        if parts.path.strip("/").split("/")[-1].lower() in _SITE_NAV:
+            continue
+        if url not in links:
+            links.append(url)
+    return links
+
+
+def page_for_show(links, artist):
+    """The one link whose last path segment names this show, else None."""
+    want = _show_words(artist)
+    if not want:
+        return None
+    scored = []
+    for url in links:
+        slug = urlparse(url).path.rstrip("/").rsplit("/", 1)[-1]
+        words = _show_words(slug.replace("-", " "))
+        scored.append((len(want & words) / len(want), url))
+    best = max((s for s, _ in scored), default=0)
+    hits = [u for s, u in scored if s == best and s >= 0.75]
+    return hits[0] if len(hits) == 1 else None
+
+
+def fix_site_links(events):
+    today = date.today().isoformat()
+    for venue, rules in VENUE_SITE_PAGES.items():
+        shows = [e for e in events if e.get("venue") == venue and (e.get("date") or "") >= today]
+        host = urlparse(rules["base"]).netloc.replace("www.", "")
+        todo = [e for e in shows if host not in (e.get("direct") or "")
+                or (e.get("direct") or "").rstrip("/") == rules["base"]]
+        if not todo:
+            continue
+        with ThreadPoolExecutor(OG_FETCH_WORKERS) as pool:
+            pages = list(pool.map(lambda u: fetch_html(u)[0], rules["listings"]))
+        links = list(dict.fromkeys(u for p in pages if p for u in site_event_links(p, rules["base"])))
+        found = 0
+        for e in todo:
+            url = page_for_show(links, e.get("artist"))
+            if url:
+                found += 1
+                if url != e.get("direct") and not is_acceptable_flyer(e, e.get("image"), set()):
+                    e["image"] = None  # the flyer pass takes the venue page's own image
+            e["direct"] = url or rules["fallback"]
+        print(f"{VENUES[venue]['name']} links: {len(links)} pages on its site; {found} of {len(todo)} show(s) "
+              f"linked to their own page, the rest to the venue's site.")
 
 
 GENRE_LOOKUP_SYSTEM_PROMPT = f"""You classify electronic music acts playing in Dallas-Fort Worth.
@@ -2039,11 +2121,13 @@ def maintenance_only(client):
     data = {"last_updated": saved.get("last_updated"), "events": saved["events"],
             "venue_images": current_venue_images() or VENUE_FALLBACK_IMAGES}
     fix_direct_links(data["events"])
+    fix_site_links(data["events"])
     fix_post_links(data["events"])
     apply_owner_corrections(data["events"])
     data["events"] = verify_event_dates(data["events"], filed=True)
     detect_free_shows(data["events"])
     data["events"] = dedupe_events(data["events"], set(data["venue_images"].values()))
+    fill_event_images(data["events"], data["venue_images"])  # free page reads only, no API
     fill_focus(client, data["events"], data["venue_images"])
     print_usage_summary()
     write_outputs(data, date.today().isoformat())
@@ -2071,6 +2155,7 @@ def main():
     data["events"] = combine_fixed_weekly(data["events"])
     data["events"] = drop_undated_non_weekly(data["events"])
     fix_direct_links(data["events"])
+    fix_site_links(data["events"])
     fix_post_links(data["events"])
     apply_owner_corrections(data["events"])
     data["events"] = verify_event_dates(data["events"], filed=False)
