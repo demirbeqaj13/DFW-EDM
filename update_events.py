@@ -960,7 +960,7 @@ def are_duplicate_events(a, b, generic_images):
     # The same headliner, billed with and without the rest of the lineup
     # ("RIOT, SPAG, Hekler, MY BAD" vs "RIOT - DJ Duo").
     head_a, head_b = _headliner(a.get("artist")), _headliner(b.get("artist"))
-    if head_a and head_a == head_b and len("".join(head_a)) >= 4:
+    if head_a and head_a == head_b and len("".join(head_a)) >= 3:  # "HOL!" is a real act
         return True
     # A shared act at the same venue and night: an early set billed as its
     # own listing ("SOUND ADVICE | RICH MEDINA" and "Rich Medina + JT Donaldson").
@@ -1240,6 +1240,21 @@ def venue_logo_images():
             else:
                 print(f"No logo image found for venue {key}", file=sys.stderr)
     return images
+
+
+def heal_venue_logos(venue_images):
+    """Replace any venue logo whose address no longer works (SILO's moved
+    from /og-image.png) with the logo on the venue's own website."""
+    web = {k: v for k, v in venue_images.items() if (v or "").startswith("http")}
+    with ThreadPoolExecutor(OG_FETCH_WORKERS) as pool:
+        dead = [k for k, gone in zip(web, pool.map(link_is_dead, web.values())) if gone]
+    for key in dead:
+        site = VENUES.get(key, {}).get("site")
+        img = fetch_og_image(site) if site else None
+        if img and img != venue_images[key] and not link_is_dead(img):
+            print(f"Venue logo: {key}'s logo is gone ({venue_images[key]}); using {img}")
+            venue_images[key] = img
+    return venue_images
 
 
 def _load_image(image_url):
@@ -2279,7 +2294,7 @@ def maintenance_only(client):
     back = {v: k for k, v in copies.items()}  # events.js shows the copies; work with the originals
     venue_images = {k: back.get(v, v) for k, v in (current_venue_images() or VENUE_FALLBACK_IMAGES).items()}
     data = {"last_updated": saved.get("last_updated"), "events": saved["events"],
-            "venue_images": venue_images, "logo_copies": copies}
+            "venue_images": heal_venue_logos(venue_images), "logo_copies": copies}
     fix_direct_links(data["events"])
     fix_site_links(data["events"])
     fix_post_links(data["events"])
@@ -2322,7 +2337,7 @@ def main():
     data["events"] = verify_event_dates(data["events"], filed=False)
     detect_free_shows(data["events"])
     data["events"] = file_late_shows_under_night_before(data["events"])
-    data["venue_images"] = venue_logo_images()
+    data["venue_images"] = heal_venue_logos(venue_logo_images())
     try:
         with open(EVENTS_DATA_PATH, encoding="utf-8") as f:
             data["logo_copies"] = json.load(f).get("logo_copies") or {}
