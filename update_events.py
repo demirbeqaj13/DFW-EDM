@@ -1608,6 +1608,24 @@ def fix_direct_links(events):
             e["venue"] = "ductwork" if "ductwork" in key.group(1).lower() else "silo"
     today = date.today().isoformat()
     todo = [e for e in events if e.get("date") and not is_official_link(e)]
+    # One show's ticket link on another show (different date): whichever
+    # copy the link doesn't name gets a fresh lookup, and loses the flyer it
+    # took from that page.
+    shared, wrong_links = {}, {}
+    for e in events:
+        if e.get("date") and e.get("venue") in OFFICIAL_TICKET_LINKS and is_official_link(e):
+            shared.setdefault(_show_id(e["direct"]), []).append(e)
+    for group in shared.values():
+        if len({e["date"] for e in group}) < 2:
+            continue
+        for e in group:
+            if e not in todo and _link_words(e["direct"]) and not link_for_show([e["direct"]], e.get("artist")):
+                others = [o for o in group if o is not e]
+                if any(o.get("image") == e.get("image") for o in others):
+                    e["image"] = None
+                    e.pop("focus", None), e.pop("focus_src", None)
+                todo.append(e)
+                wrong_links[id(e)] = e["direct"]
     # Official links that stopped working (show moved to a new page, or gone).
     official = [e for e in events if (e.get("date") or "") >= today and e.get("venue") in OFFICIAL_TICKET_LINKS
                 and is_official_link(e)]
@@ -1622,6 +1640,7 @@ def fix_direct_links(events):
     if dead:
         print("Ticket links no longer working: " + ", ".join(f'{e.get("artist")} ({e["direct"]})' for e in dead))
     dead_links = {id(e): e["direct"] for e in dead}
+    dead_links.update(wrong_links)  # another show's link: don't reuse its number either
     todo += dead
     if not todo:
         return
@@ -1637,7 +1656,11 @@ def fix_direct_links(events):
         pages = list(pool.map(lambda e: fetch_html(e["direct"])[0], rest))
     for e, page in zip(rest, pages):
         links = official_links(page, e["venue"])
-        url = links[0] if len(links) == 1 else link_for_show(links, e.get("artist"))
+        # Even a page's only ticket link must name this show (a venue listing
+        # page with one show on it linked Twin Diplomacy to Deep Dish's tickets).
+        url = link_for_show(links, e.get("artist"))
+        if not url and len(links) == 1 and not _link_words(links[0]):
+            url = links[0]  # a bare /e/<id> link can't be checked by name
         if url:
             fixed[id(e)] = url
     # 3. Match the act's name against the venue's own listing pages.
