@@ -894,6 +894,12 @@ def merge_with_previous(new_events, previous_events, today_str):
             e["image"] = prev["image"]
         if not e.get("stubhub") and prev.get("stubhub"):
             e["stubhub"] = prev["stubhub"]
+        # Keep the show's real ticket page when this run only found a venue
+        # / listing page for it (research sometimes falls back to those).
+        weak = lambda x: (_is_index_url(x.get("direct")) or bool(_NON_EVENT_LINK.search(x.get("direct") or ""))
+                          or (x.get("venue") in OFFICIAL_TICKET_LINKS and not is_official_link(x)))
+        if prev.get("direct") and weak(e) and not weak(prev):
+            e["direct"] = prev["direct"]
         if prev.get("free") is True and "free" not in e:
             e["free"] = True  # found free earlier (e.g. its ticket page); research didn't say
         for field in ("stubhub_checked", "image_checked"):
@@ -1697,6 +1703,18 @@ def fix_direct_links(events):
         m = _EVENTBRITE_ID.search(e.get("direct") or "")
         if e["venue"] == "itlldo" and m and id(e) not in dead_links:
             fixed[id(e)] = f"https://www.eventbrite.com/e/{m.group(1)}"
+    # 1b. SILO / Ductwork flyers live under the show's event number
+    #     (cdn.vor.us/event/<id>/...), which is also its ticket page's number.
+    for e in todo:
+        if id(e) in fixed or e["venue"] not in SAME_BUILDING or id(e) in dead_links:
+            continue
+        m = re.search(r"cdn\.vor\.us/event/(\d+)/", e.get("image") or "")
+        if m:
+            name = "-".join(_headline_words(e.get("artist")))
+            key = "DiscoPresents-Ductwork" if e["venue"] == "ductwork" else "SILO"
+            url = f"https://wl.eventim.us/event/{name or 'event'}-DALLAS/{m.group(1)}?afflky={key}"
+            if not link_is_dead(url):
+                fixed[id(e)] = url
     # 2. The listing page the research found links to the show's official ticket page.
     rest = [e for e in todo if id(e) not in fixed and e.get("direct") and id(e) not in dead_links]
     with ThreadPoolExecutor(OG_FETCH_WORKERS) as pool:
