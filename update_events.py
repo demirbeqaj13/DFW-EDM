@@ -1996,10 +1996,11 @@ OWNER_CORRECTIONS = [
     # HEYZ at Deep Ellum Art Co moved from Dec 4, 2026 to Jan 8, 2027 (per its Opendate page).
     {"venue": "deepellumartco", "name": "heyz", "date": "2026-12-04",
      "set": {"date": "2027-01-08", "direct": "https://app.opendate.io/e/heyz-december-04-2026-747723"}},
-    # Submersion (A Hundred Drums & Shanghai Doom) sells on Ticketleap (owner-confirmed);
-    # the flyer pass takes its flyer from that page.
+    # Submersion (A Hundred Drums & Shanghai Doom) sells on Ticketleap; this is the
+    # show's own page (the shorter /submersion page is Mosher's older series page,
+    # with a July flyer). The flyer pass takes its flyer from this page.
     {"venue": "greenelephant", "name": "submersion", "date": "2026-12-11",
-     "set": {"direct": "https://events.ticketleap.com/tickets/mosher-events/submersion"}},
+     "set": {"direct": "https://events.ticketleap.com/tickets/mosher-events/submersion-a-hundred-drums-shanghai-doom"}},
 ]
 
 
