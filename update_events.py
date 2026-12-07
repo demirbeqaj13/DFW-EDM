@@ -111,6 +111,9 @@ VENUE_SECONDARY_SOURCES = {
     "deepellumartco": "https://www.songkick.com/venues/3651684-deep-ellum-art-company + https://www.songkick.com/venues/4609755-deep-ellum-art-co + https://www.jambase.com/venue/deep-ellum-art-company",
     # Longhorn Ballroom sells on AXS; its AXS venue page lists every show.
     "longhorn": "https://www.axs.com/venues/130950",
+    # CTRL Room sells on Speakeasy; its Speakeasy page lists nights (incl. its
+    # recurring series like "All Girls All House") its own site can miss.
+    "ctrlroom": "https://speakeasygo.com/CTRL-Room-Dallas",
     # Portal After Hours (Club De Dior) sells through PNPresents / posh.vip and lists on RA.
     "clubdedior": "https://www.instagram.com/portalafterhours/ + posh.vip and ra.co listings for \"Portal After Hours\"",
     # Akai's electronic nights are booked by outside promoters and show up on
@@ -1960,6 +1963,25 @@ OWNER_CORRECTIONS = [
 ]
 
 
+# Shows the site owner confirmed that research hasn't found (yet). Each is
+# added on every run unless a listing for the same act, venue and night
+# already exists -- then the found listing (with its real link and flyer)
+# is kept. Past ones drop off with the rest.
+OWNER_ADDITIONS = [
+    {"artist": "All Girls All House Vol. 5", "venue": "ctrlroom", "date": "2026-12-11", "time": "10:00 PM",
+     "genre": "House", "direct": "https://spkeasy.com/CTRL-Room-Dallas/All-Girls-All-House-Vol.-5-at-CTRL-Room-12.11.26?eid=EVE-9GTBCL", "image": None, "free": True},  # FREE RSVP on its Speakeasy page
+]
+
+
+def apply_owner_additions(events):
+    for show in OWNER_ADDITIONS:
+        if any(are_duplicate_events(show, e, set()) or (e.get("venue") == show["venue"] and e.get("date") == show["date"]
+               and _show_words(show["artist"]) <= _show_words(e.get("artist"))) for e in events):
+            continue
+        events.append(dict(show))
+        print(f'Owner addition: {show["artist"]} ({show["venue"]}, {show["date"]})')
+
+
 def apply_owner_corrections(events):
     for fix in OWNER_CORRECTIONS:
         for e in events:
@@ -2345,6 +2367,7 @@ def maintenance_only(client):
     fix_direct_links(data["events"])
     fix_site_links(data["events"])
     fix_post_links(data["events"])
+    apply_owner_additions(data["events"])
     apply_owner_corrections(data["events"])
     data["events"] = verify_event_dates(data["events"], filed=True)
     detect_free_shows(data["events"])
@@ -2380,6 +2403,7 @@ def main():
     fix_direct_links(data["events"])
     fix_site_links(data["events"])
     fix_post_links(data["events"])
+    apply_owner_additions(data["events"])
     apply_owner_corrections(data["events"])
     data["events"] = verify_event_dates(data["events"], filed=False)
     detect_free_shows(data["events"])
