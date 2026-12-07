@@ -940,6 +940,9 @@ def are_duplicate_events(a, b, generic_images):
         # The same show filed under both SILO and Ductwork.
         return ({a.get("venue"), b.get("venue")} <= SAME_BUILDING
                 and show_number(a) is not None and show_number(a) == show_number(b))
+    # The same SeeTickets / Eventim event number (from the link or the flyer).
+    if show_number(a) is not None and show_number(a) == show_number(b):
+        return True
     # The same link only proves it's the same show when it's one show's page,
     # not a venue's events page that several shows fall back to.
     if (a.get("direct") and _ticket_id(a.get("direct")) == _ticket_id(b.get("direct"))
@@ -979,7 +982,9 @@ def are_duplicate_events(a, b, generic_images):
 
 # Words that describe the night rather than the act.
 _OCCASION_WORDS = {"nye", "new", "year", "years", "eve", "on", "at", "the", "night", "s", "party", "edition",
-                   "more", "plus", "special", "guests", "guest"}
+                   "more", "plus", "special", "guests", "guest",
+                   # how the act plays, not who: "Awen - DJ" vs "AWEN Hybrid"
+                   "dj", "djs", "set", "hybrid", "live", "b2b", "extended", "all", "long"}
 
 
 def _show_words(artist):
@@ -1101,7 +1106,13 @@ def dedupe_events(events, generic_images):
         # generic events page.
         if _is_index_url(match.get("direct")) and e.get("direct") and not _is_index_url(e.get("direct")):
             match["direct"] = e["direct"]
-            if e.get("image") and e["image"] not in generic_images:
+            # Take its flyer too, unless ours is the better one: a real flyer
+            # beats a listing site's venue photo, and the show's own
+            # SeeTickets flyer (same event number) beats anything else.
+            num = show_number({"direct": e["direct"]})
+            ours_is_show_flyer = num and f"/event/{num}/" in (match.get("image") or "")
+            if (e.get("image") and is_acceptable_flyer(e, e["image"], generic_images)
+                    and not (ours_is_show_flyer and is_acceptable_flyer(match, match.get("image"), generic_images))):
                 match["image"] = e["image"]
                 match["focus"], match["focus_src"] = e.get("focus"), e.get("focus_src")
         dropped.append(f'{e.get("artist")} (dup of {match.get("artist")}, {e.get("venue")} {e.get("date")})')
@@ -1715,7 +1726,8 @@ _NON_EVENT_LINK = re.compile(rf"(wafform\.aspx|[?&](_act=search|search=|q=)|/sea
 # Images from listing sites (their generated cards and artist photos). Only
 # the host / path counts here: image URLs carry "&q=75"-style quality
 # settings, so the search-page test above doesn't apply to them.
-_LISTING_IMAGE = re.compile(rf"({_LISTING_SITES}|og-cards|performer-image|supabase\.co)", re.I)
+_LISTING_IMAGE = re.compile(rf"({_LISTING_SITES}|og-cards|performer-image|supabase\.co|"
+                            r"dostuffmedia\.com/.*/venue-\d+/)", re.I)  # do214's venue photos
 
 # Venues that post each night as its own page on their website. The link must
 # be one of those real posts -- read off the venue's news pages, matched on the
