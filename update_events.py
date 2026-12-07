@@ -1266,11 +1266,19 @@ def find_event_flyer(e):
     return og_image_from_html(page, final_url) if page else None
 
 
+# Images that are known not to be the show's flyer, e.g. a ticket page whose
+# shared image is the organizer's old flyer (Submersion's Ticketleap page
+# shows Mosher Events' July "DJ Jam" flyer). Never used as a flyer.
+NOT_FLYERS = {
+    "https://tlt-events.s3.amazonaws.com/157331/2221939/ee4d49542792d3f9d6e027db2a73da8ef959a77f3b31fe49dff5b67876c7eaaf/75f90c3c-3a1f-452e-87ca-3c6f9bdda0ee.png",
+}
+
+
 def is_acceptable_flyer(e, img, generic):
     """A flyer must not be a venue logo / generic banner, and a SeeTickets
     image (cdn.vor.us) for a SeeTickets show must be under that show's own
     event ID -- otherwise it's another show's flyer or a site banner."""
-    if not img or img in generic:
+    if not img or img in generic or img.split("?")[0] in NOT_FLYERS:
         return False
     # Listing sites' generated cards and artist photos aren't the show's flyer.
     if _LISTING_IMAGE.search(img):
