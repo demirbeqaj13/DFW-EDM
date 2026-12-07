@@ -1116,6 +1116,23 @@ def dedupe_events(events, generic_images):
                 match["image"] = e["image"]
                 match["focus"], match["focus_src"] = e.get("focus"), e.get("focus_src")
         dropped.append(f'{e.get("artist")} (dup of {match.get("artist")}, {e.get("venue")} {e.get("date")})')
+    # The same show filed on two dates a day apart ("Lumasi - Nebula Tour",
+    # Green Elephant, Dec 18 and 19): same act name and flyer, and only one
+    # copy links to the show itself -- that one's date wins. A real two-night
+    # run, each night with its own page, is left alone.
+    for e in list(kept):
+        for other in kept:
+            if (other is e or other.get("venue") != e.get("venue") or not e.get("date") or not other.get("date")
+                    or abs((date.fromisoformat(e["date"]) - date.fromisoformat(other["date"])).days) != 1):
+                continue
+            same_name = _show_words(e.get("artist")) and _show_words(e.get("artist")) == _show_words(other.get("artist"))
+            same_flyer = (e.get("image") and _flyer_key(e["image"]) == _flyer_key(other.get("image"))
+                          and is_acceptable_flyer(e, e["image"], generic_images))
+            weak = lambda x: _is_index_url(x.get("direct")) or bool(_NON_EVENT_LINK.search(x.get("direct") or ""))
+            if same_name and same_flyer and weak(e) and not weak(other):
+                kept.remove(e)
+                dropped.append(f'{e.get("artist")} on {e["date"]} (same show as {other["date"]}, {e.get("venue")})')
+                break
     if dropped:
         print(f"Removed {len(dropped)} duplicate listing(s): " + "; ".join(dropped))
     return kept
