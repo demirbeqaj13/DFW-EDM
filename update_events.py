@@ -903,6 +903,12 @@ def merge_with_previous(new_events, previous_events, today_str):
                           or (x.get("venue") in OFFICIAL_TICKET_LINKS and not is_official_link(x)))
         if prev.get("direct") and weak(e) and not weak(prev):
             e["direct"] = prev["direct"]
+        # ...or when this run's link names a different show and the old one
+        # named this one ("Submersion: A Hundred Drums & Shanghai Doom" got a
+        # past Hex Cougar page).
+        elif (prev.get("direct") and link_names_show(e.get("direct"), e.get("artist")) is False
+                and link_names_show(prev["direct"], e.get("artist"))):
+            e["direct"] = prev["direct"]
         if prev.get("free") is True and "free" not in e:
             e["free"] = True  # found free earlier (e.g. its ticket page); research didn't say
         for field in ("stubhub_checked", "image_checked"):
@@ -982,6 +988,10 @@ def are_duplicate_events(a, b, generic_images):
     # "me n ü on New Years Eve").
     words_a, words_b = _show_words(a.get("artist")), _show_words(b.get("artist"))
     if words_a and words_a == words_b and len("".join(words_a)) >= 3:
+        return True
+    # One name is the other plus a tour name ("Izzy x Vadim" vs "Izzy Vadim -
+    # Conspiracy Theory Tour").
+    if len(words_a) >= 2 and len(words_b) >= 2 and (words_a <= words_b or words_b <= words_a):
         return True
     # The same bill written in a different order ("Pressure Fest w/ Distinct
     # Motive, Eazybaked..." vs "Distinct Motive, EAZYBAKED... (Pressure Fest)").
@@ -1103,6 +1113,7 @@ def dedupe_events(events, generic_images):
         if not match:
             kept.append(e)
             continue
+        ours_had_flyer = is_acceptable_flyer(match, match.get("image"), generic_images)
         for field in ("image", "stubhub", "focus", "focus_src", "stubhub_checked", "image_checked"):
             if not match.get(field) and e.get(field):
                 match[field] = e[field]
@@ -1124,6 +1135,12 @@ def dedupe_events(events, generic_images):
                     and not (ours_is_show_flyer and is_acceptable_flyer(match, match.get("image"), generic_images))):
                 match["image"] = e["image"]
                 match["focus"], match["focus_src"] = e.get("focus"), e.get("focus_src")
+        # Ours has no real flyer but theirs does, with its own ticket page:
+        # theirs is the better-sourced copy (usually the venue's own seller).
+        elif (not ours_had_flyer and is_acceptable_flyer(e, e.get("image"), generic_images)
+                and e.get("direct") and not _is_index_url(e["direct"]) and not _NON_EVENT_LINK.search(e["direct"])):
+            match["direct"], match["image"] = e["direct"], e["image"]
+            match["focus"], match["focus_src"] = e.get("focus"), e.get("focus_src")
         dropped.append(f'{e.get("artist")} (dup of {match.get("artist")}, {e.get("venue")} {e.get("date")})')
     # The same show filed on two dates a day apart ("Lumasi - Nebula Tour",
     # Green Elephant, Dec 18 and 19): same act name and flyer, and only one
@@ -1611,6 +1628,17 @@ def link_for_show(links, artist):
     best = [u for score, u in scored if score >= 0.6 and score == top]
     # Several matches for different shows (e.g. two nights) -> can't tell which.
     return best[0] if len({_show_id(u) for u in best}) == 1 else None
+
+
+def link_names_show(url, artist):
+    """Whether a link's address names the show: True / False, or None when
+    the address has no words to judge by (e.g. eventbrite.com/e/123)."""
+    slug = urlparse(url or "").path.rstrip("/").rsplit("/", 1)[-1]
+    words = {w for w in re.findall(r"[a-z]+", slug.lower()) if len(w) >= 3} - {"tickets", "dallas", "event", "events", "tour"}
+    if len(words) < 2:
+        return None
+    want = {w for w in _show_words(artist) if len(w) >= 3}
+    return bool(want & words) if want else None
 
 
 def _show_id(url):
