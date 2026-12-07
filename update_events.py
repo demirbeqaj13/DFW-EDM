@@ -1969,7 +1969,7 @@ OWNER_CORRECTIONS = [
 # is kept. Past ones drop off with the rest.
 OWNER_ADDITIONS = [
     {"artist": "All Girls All House Vol. 5", "venue": "ctrlroom", "date": "2026-12-11", "time": "10:00 PM",
-     "genre": "House", "direct": "https://spkeasy.com/CTRL-Room-Dallas/All-Girls-All-House-Vol.-5-at-CTRL-Room-12.11.26?eid=EVE-9GTBCL", "image": None},
+     "genre": "House", "direct": "https://spkeasy.com/CTRL-Room-Dallas/All-Girls-All-House-Vol.-5-at-CTRL-Room-12.11.26?eid=EVE-9GTBCL", "image": None, "free": True},  # FREE RSVP on its Speakeasy page
 ]
 
 
