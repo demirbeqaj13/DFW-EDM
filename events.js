@@ -150,6 +150,6 @@ const EVENTS = [
   { artist: "Ritual Fridays / Voltage Saturdays", venue: "coba", date: null, time: "2:00 AM - 5:00 AM", genre: "House", direct: "https://www.cobadallas.com/buytickets", image: "https://static.wixstatic.com/media/37092d_88fc91f3ddb7491d96f5dfa270236b20~mv2.jpg/v1/fit/w_2500,h_1330,al_c/37092d_88fc91f3ddb7491d96f5dfa270236b20~mv2.jpg", recurring: "Every Friday & Saturday", resale: [] },
   { artist: "Portal After Hours", venue: "clubdedior", date: null, time: "1:30 AM - 5:00 AM", genre: "House", direct: "https://www.instagram.com/portalafterhours/", image: "img/portal-after-hours.jpg", recurring: "Every Friday & Saturday", resale: [] },
   { artist: "Sunset Sessions", venue: "rubyroom", date: null, time: "4:00 PM - 2:00 AM", genre: "House", direct: "https://www.instagram.com/sunset_sessionsdtx/", image: "img/sunset-sessions.jpg", recurring: "Every Sunday", resale: [] },
-  { artist: "All Girls All House Vol. 5", venue: "ctrlroom", date: "2026-12-11", time: "10:00 PM", genre: "House", direct: "https://spkeasy.com/CTRL-Room-Dallas/All-Girls-All-House-Vol.-5-at-CTRL-Room-12.11.26?eid=EVE-9GTBCL", image: "img/venues/ctrlroom-b0f0e578.png", free: true, resale: [] },
+  { artist: "All Girls All House Vol. 5", venue: "ctrlroom", date: "2026-12-11", time: "10:00 PM", genre: "House", direct: "https://spkeasy.com/CTRL-Room-Dallas/All-Girls-All-House-Vol.-5-at-CTRL-Room-12.11.26?eid=EVE-9GTBCL", image: "https://media.speakeasygo.com/prod/oD4g0-1795904113985-IhVl.png", focus: "50% 50%", free: true, resale: [] },
 ];
 
