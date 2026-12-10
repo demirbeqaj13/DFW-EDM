@@ -142,6 +142,11 @@ def img_tag(e, venues, base=""):
             f' data-fallbacks="{esc("|".join(chain[1:]))}" onerror="imgFallback(this)">')
 
 
+def genres_of(e):
+    """A show's genres: its main one, plus a second when the act plays both."""
+    return [g for g in (e.get("genre"), e.get("genre2")) if g]
+
+
 def genre_pill(g):
     c = GENRE_COLORS.get(g)
     return f'<span class="pill" style="--c:{c}">{esc(g)}</span>' if c else ""
@@ -166,7 +171,7 @@ def card_html(e, venues, base=""):
         '<article class="ev">'
         f'<div class="thumb">{img_tag(e, venues, base)}</div>'
         '<div class="ev-body">'
-        f'<div class="tags">{genre_pill(e.get("genre"))}{free_pill}</div>'
+        f'<div class="tags">{"".join(genre_pill(g) for g in genres_of(e))}{free_pill}</div>'
         f'<div class="ev-title">{esc(title)}</div>'
         + (f'<div class="lineup">{esc(lineup)}</div>' if lineup else "")
         + f'<div class="meta">{meta}</div>'
@@ -195,7 +200,7 @@ def weekly_html(e, venues, base=""):
         '<article class="ev wk">'
         f'<div class="thumb square">{img_tag(e, venues, base)}</div>'
         '<div class="ev-body">'
-        f'<div class="tags">{genre_pill(e.get("genre"))}</div>'
+        f'<div class="tags">{"".join(genre_pill(g) for g in genres_of(e))}</div>'
         f'<div class="ev-title fit">{esc(e["artist"])}</div>'
         f'<div class="wk-when fit">{when}</div>'
         f'<div class="meta fit">{esc(venue_name(e, venues))}</div>'
@@ -304,8 +309,8 @@ def event_ld(e, venues):
     image = e.get("image") or v.get("image")
     if image:
         item["image"] = [image if image.startswith("http") else f"{SITE}/{image}"]
-    if e.get("genre"):
-        item["genre"] = e["genre"]
+    if genres_of(e):
+        item["genre"] = genres_of(e) if len(genres_of(e)) > 1 else genres_of(e)[0]
     if e.get("free"):
         item["isAccessibleForFree"] = True
     offer = {"@type": "Offer", "url": e["direct"]}
@@ -507,7 +512,7 @@ def write(rel, content):
 def build_landing_pages(page, data, today):
     venues, events = data["VENUES"], data["EVENTS"]
     dated = upcoming(events, today)
-    genres = [g for g in GENRE_COLORS if any(e.get("genre") == g for e in dated)]
+    genres = [g for g in GENRE_COLORS if any(g in genres_of(e) for e in dated)]
     weekly_all = [e for e in events if not e.get("date") and is_weekly(e)]
     venue_counts = {}
     for e in dated + weekly_all:
@@ -586,7 +591,7 @@ def build_landing_pages(page, data, today):
 
     # Genres
     for g in genres:
-        evs = [e for e in dated if e.get("genre") == g]
+        evs = [e for e in dated if g in genres_of(e)]
         where = sorted({venue_name(e, venues) for e in evs})
         href = f"/genres/{slugify(g)}/"
         pages.append((f"genres/{slugify(g)}/index.html", landing_page(
