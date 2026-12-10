@@ -1263,7 +1263,22 @@ def find_event_flyer(e):
         if not page:
             return None
         return vor_images_by_event_id(page).get(event_id)
-    return og_image_from_html(page, final_url) if page else None
+    if not page:
+        return None
+    og = og_image_from_html(page, final_url)
+    if og and og.split("?")[0] not in NOT_FLYERS:
+        return og
+    # The page's shared image is known not to be this show's (Ticketleap
+    # shares the organizer's old flyer): take the first other image the page
+    # shows from the same image host, where the event's own flyer lives.
+    host = urlparse(og or "").netloc
+    if not host:
+        return None
+    for m in _PAGE_IMAGE.finditer(html.unescape(page).replace("\\/", "/")):
+        url = m.group(0)
+        if urlparse(url).netloc == host and url.split("?")[0] not in NOT_FLYERS:
+            return url
+    return None
 
 
 # Images that are known not to be the show's flyer, e.g. a ticket page whose
