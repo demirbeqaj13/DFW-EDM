@@ -300,6 +300,8 @@ GENRE_OVERRIDES = {
     "crankdat": "Dubstep",
     "layz": "Dubstep",
     "riot w/": "Dubstep",        # RIOT w/ SPAG, HEKLER
+    # Two genres when an act really plays both (main one first).
+    "wooli": ("Dubstep", "Bass"),
 }
 
 
@@ -318,9 +320,45 @@ def main_genre(raw):
     return specific_genre(raw) or "House"
 
 
+# A show has one genre, or two when its act genuinely plays both ("Wooli":
+# Dubstep and Bass). Stored as "genre" (main) and optional "genre2".
+MAX_GENRES = 2
+GENRE_REVIEW_BATCH = 40
+
+
+def main_genres(raw):
+    """Up to MAX_GENRES distinct main genres a label names, in order
+    ("Melodic Dubstep / Future Bass" -> Dubstep, Bass); House if vague."""
+    if (raw or "").strip() in MAIN_GENRES:
+        return [raw.strip()]
+    out = []
+    # Not "&": it's inside genre names ("Drum & Bass").
+    for part in re.split(r"[/,|()+]", raw or ""):
+        g = specific_genre(part)
+        if g and g not in out:
+            out.append(g)
+    return out[:MAX_GENRES] or ["House"]
+
+
+def set_genres(e, genres):
+    genres = [g for g in dict.fromkeys(genres) if g in MAIN_GENRES][:MAX_GENRES] or ["House"]
+    e["genre"] = genres[0]
+    if len(genres) > 1:
+        e["genre2"] = genres[1]
+    else:
+        e.pop("genre2", None)
+
+
+def genre_label(e):
+    """The show's genres as one label ("Dubstep / Bass") for re-mapping."""
+    return " / ".join(g for g in (e.get("genre"), e.get("genre2")) if g)
+
+
 def override_genre(artist):
+    """The hand-set genres for an act, as a list, or None."""
     name = (artist or "").lower()
-    return next((g for key, g in GENRE_OVERRIDES.items() if key in name), None)
+    g = next((g for key, g in GENRE_OVERRIDES.items() if key in name), None)
+    return [g] if isinstance(g, str) else list(g) if g else None
 
 
 # Cost controls. Shows that were searched and had no StubHub listing / no
@@ -529,7 +567,7 @@ tag or after the closing tag. Structure:
       "date": "YYYY-MM-DD the show starts (a 1 AM Saturday start is Saturday; the script files it under Friday night); null ONLY for a series that runs every week, with \"recurring\" set",
       "weekday": "the day of the week the listing shows next to that date, e.g. \"Sat\" (omit if it shows none)",
       "time": "string, e.g. '9:00 PM'",
-      "genre": "exactly one of the main genres listed above, e.g. 'House' or 'Techno'",
+      "genre": "one of the main genres listed above, or two separated by ' / ' (main one first) when the act genuinely plays both, e.g. 'House', 'Dubstep / Bass'",
       "direct": "https://... direct ticket URL",
       "image": "https://... or null",
       "stubhub": "https://www.stubhub.com/.../event/<id>/ real verified listing URL, or null if not found",
@@ -787,7 +825,9 @@ def build_events_js(data: dict) -> str:
         obj = (
             f'  {{ artist: {js_str(e["artist"])}, venue: {js_str(venue_key)}, '
             f'date: {js_str(e.get("date"))}, time: {js_str(e.get("time"))}, '
-            f'genre: {js_str(e.get("genre"))}, direct: {js_str(e["direct"])}, '
+            f'genre: {js_str(e.get("genre"))}, '
+            + (f'genre2: {js_str(e["genre2"])}, ' if e.get("genre2") else "")
+            + f'direct: {js_str(e["direct"])}, '
             f'image: {js_str(shown(e.get("image") or venue_images.get(venue_key)))}'
         )
         if e.get("focus") and e.get("image"):
@@ -911,12 +951,15 @@ def merge_with_previous(new_events, previous_events, today_str):
             e["direct"] = prev["direct"]
         if prev.get("free") is True and "free" not in e:
             e["free"] = True  # found free earlier (e.g. its ticket page); research didn't say
-        for field in ("stubhub_checked", "image_checked"):
+        for field in ("stubhub_checked", "image_checked", "genres_checked"):
             if not e.get(field) and prev.get(field):
                 e[field] = prev[field]
         if e.get("image") == prev.get("image") and prev.get("focus_src"):
             e["focus"] = prev.get("focus")
             e["focus_src"] = prev["focus_src"]
+        # Keep a second genre already worked out when this run gave only the main one.
+        if prev.get("genre2") and len(main_genres(e.get("genre"))) < 2 and main_genre(e.get("genre")) == prev.get("genre"):
+            e["genre"] = genre_label(prev)
         if specific_genre(e.get("genre")) is None and prev.get("genre") in MAIN_GENRES:
             e["genre"] = prev["genre"]  # vague label this run; keep the genre already worked out
 
@@ -1114,7 +1157,7 @@ def dedupe_events(events, generic_images):
             kept.append(e)
             continue
         ours_had_flyer = is_acceptable_flyer(match, match.get("image"), generic_images)
-        for field in ("image", "stubhub", "focus", "focus_src", "stubhub_checked", "image_checked"):
+        for field in ("image", "stubhub", "focus", "focus_src", "stubhub_checked", "image_checked", "genre2", "genres_checked"):
             if not match.get(field) and e.get(field):
                 match[field] = e[field]
         # An artist photo pulled from a listing site (".../performer-image-...")
@@ -2232,16 +2275,18 @@ def readable_venue_logos(venue_images):
 
 
 GENRE_LOOKUP_SYSTEM_PROMPT = f"""You classify electronic music acts playing in Dallas-Fort Worth.
-For each numbered act, decide which ONE of these genres best describes what they play NOW:
+For each numbered act, decide which of these genres describe what they play NOW -- ONE, or TWO
+when the act genuinely plays both in their current sets (main one first):
 {", ".join(MAIN_GENRES)}.
 
 Be analytical: search the artist and weigh their releases, tour billing and DJ sets from roughly the
 last two years over older hits or how they were known years ago. Use the event name for context
-(e.g. a "(DJ Set)" or a festival lineup). If an act truly spans two, pick the one their current
-headline sets lean toward. Answer with a genre from the list exactly as written.
+(e.g. a "(DJ Set)" or a festival lineup). Give a second genre only when it's a real, regular part
+of their sets (e.g. a dubstep act that also plays a lot of wider bass music: Dubstep, Bass) -- most
+acts get one. Answer with genres from the list exactly as written.
 
 Your final message must contain ONLY a JSON object between <genres_json> and </genres_json>:
-<genres_json>{{"results": [{{"i": 0, "genre": "Bass"}}]}}</genres_json>
+<genres_json>{{"results": [{{"i": 0, "genres": ["Dubstep", "Bass"]}}, {{"i": 1, "genres": ["House"]}}]}}</genres_json>
 Keep it compact (no indentation)."""
 
 
@@ -2286,10 +2331,13 @@ def run_genre_lookup(client, events_vague):
         except Exception as exc:
             print(f"Genre lookup pass returned invalid JSON, skipping (non-fatal): {exc}", file=sys.stderr)
             return None
-        return {
-            r["i"]: r["genre"] for r in parsed.get("results", [])
-            if isinstance(r.get("i"), int) and r.get("genre") in MAIN_GENRES
-        }
+        out = {}
+        for r in parsed.get("results", []):
+            gs = r.get("genres") or ([r["genre"]] if r.get("genre") else [])
+            gs = [g for g in gs if g in MAIN_GENRES][:MAX_GENRES]
+            if isinstance(r.get("i"), int) and gs:
+                out[r["i"]] = gs
+        return out
     print("Genre lookup pass exceeded max turns, skipping (non-fatal).", file=sys.stderr)
     return None
 
@@ -2503,13 +2551,26 @@ def main():
         e for e in data["events"]
         if not override_genre(e.get("artist")) and specific_genre(e.get("genre")) is None
     ]
-    if vague:
-        print(f"Running genre lookup for {len(vague)} event(s) with a vague genre label...")
-        for i, genre in (run_genre_lookup(client, vague) or {}).items():
-            if 0 <= i < len(vague):
-                vague[i]["genre"] = genre
+    # Shows that have only ever had one genre get reviewed for a second one,
+    # a batch per run (it's a web search per act).
+    review = [
+        e for e in data["events"]
+        if e not in vague and e.get("date") and not override_genre(e.get("artist"))
+        and len(main_genres(genre_label(e) or e.get("genre"))) < 2 and not e.get("genres_checked")
+    ][:GENRE_REVIEW_BATCH]
+    checks = vague + review
+    if checks:
+        print(f"Running genre lookup for {len(vague)} vague label(s) and {len(review)} one-genre show(s)...")
+        results = run_genre_lookup(client, checks)
+        for i, genres in (results or {}).items():
+            if 0 <= i < len(checks):
+                checks[i]["genre"] = " / ".join(genres)
+                checks[i].pop("genre2", None)  # the lookup's answer replaces both
+        if results is not None:
+            for e in checks:
+                e["genres_checked"] = today_str
     for e in data["events"]:
-        e["genre"] = override_genre(e.get("artist")) or main_genre(e.get("genre"))
+        set_genres(e, override_genre(e.get("artist")) or main_genres(genre_label(e) if e.get("genre2") else e.get("genre")))
 
     cutoff_str = (date.today() + timedelta(days=STUBHUB_LOOKUP_WINDOW_DAYS)).isoformat()
     needs_lookup = [
