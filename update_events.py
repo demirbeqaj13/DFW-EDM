@@ -286,22 +286,46 @@ GENRE_OVERRIDES = {
     # acts research had filed under Bass.
     "rl grime": "Trap",
     "flosstradamus": "Trap",
-    "valentino khan": "Trap",
+    "valentino khan": ("Trap", "House"), # trap + bass house
     "barnacle boi": "Trap",
     "hex cougar": "Trap",
     "josh baker": "House",
     "level up - the ritual": "Dubstep",
     # Full review (Oct 2026), judged on each act's current sound.
-    "ayybo": "House",            # bass house
-    "riordan": "UK Bass / Garage",
-    "omnom": "House",            # bass house
+    "ayybo": ("House", "Bass"),          # bass house
+    "riordan": ("UK Bass / Garage", "House"),
+    "omnom": ("House", "Bass"),          # bass house
     "awen": "House",             # afro / melodic house
-    "maddix": "Techno",          # hard techno
+    "maddix": ("Techno", "Hard Dance"),  # hard techno
     "crankdat": "Dubstep",
     "layz": "Dubstep",
     "riot w/": "Dubstep",        # RIOT w/ SPAG, HEKLER
     # Two genres when an act really plays both (main one first).
     "wooli": ("Dubstep", "Bass"),
+    # Second-genre review of every listed act (Dec 2026).
+    "kayzo": ("Hard Dance", "Dubstep"),          # Kayzo X Hhunter: Animal Control
+    "horsegiirl": ("Hard Dance", "Techno"),
+    "gryffin": ("Bass", "House"),                # future bass + melodic house
+    "kream": ("House", "Bass"),
+    "hamdi": ("Dubstep", "UK Bass / Garage"),
+    "liquid stranger": ("Bass", "Dubstep"),
+    "effin": ("Bass", "Dubstep"),
+    "lsdream": ("Bass", "Dubstep"),
+    "sam wolfe": ("House", "Techno"),
+    "mitis": ("Dubstep", "Bass"),                # melodic dubstep / melodic bass
+    "digweed": ("House", "Techno"),              # progressive house / techno
+    "dirt monkey": ("Bass", "Dubstep"),
+    "reaper": ("Drum & Bass", "Dubstep"),
+    "what so not": ("Bass", "Trap"),
+    "will sparks": ("House", "Hard Dance"),      # bounce / big room into hard dance
+    "tiga": ("House", "Techno"),
+    "taiki nulight": ("House", "UK Bass / Garage"),
+    "mersiv": ("Bass", "Dubstep"),               # with Caspa
+    "matroda": ("House", "Bass"),                # bass house
+    "hol!": ("Bass", "Dubstep"),
+    "a hundred drums": ("Dubstep", "Downtempo"),
+    "lights all night": ("Bass", "House"),       # multi-genre festival
+    "ubbi dubbi": ("Bass", "House"),             # bass-led festival with a house stage
 }
 
 
