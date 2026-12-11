@@ -2058,7 +2058,9 @@ OWNER_CORRECTIONS = [
     # show's own page (the shorter /submersion page is Mosher's older series page,
     # with a July flyer). The flyer pass takes its flyer from this page.
     {"venue": "greenelephant", "name": "submersion", "date": "2026-12-11",
-     "set": {"direct": "https://events.ticketleap.com/tickets/mosher-events/submersion-a-hundred-drums-shanghai-doom"}},
+     "set": {"direct": "https://events.ticketleap.com/tickets/mosher-events/submersion-a-hundred-drums-shanghai-doom",
+             # The flyer, from the owner (Ticketleap's page only shares an old one).
+             "image": "img/flyers/submersion-2026-12-11.jpg", "focus": "50% 50%"}},
 ]
 
 
