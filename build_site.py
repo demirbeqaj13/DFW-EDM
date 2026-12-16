@@ -11,6 +11,10 @@ venues, dates and cities are in the page source, plus schema.org Event data:
   * this-weekend/       -- "edm events this weekend dallas"
   * genres/<genre>/     -- "dfw house music", "dallas techno", ...
   * venues/<venue>/     -- "silo dallas events", ...
+  * events/<show>/      -- one page per dated show (flyer, date, venue, lineup,
+                         tickets), carrying that show's full schema.org
+                         MusicEvent data. Listing pages only list links to
+                         these, so each show is marked up once, on its own page.
   * sitemap.xml and robots.txt.
 
 On the homepage (index.html) only the <head> block between <!--seo:head-->
@@ -97,6 +101,37 @@ def slugify(s):
     return re.sub(r"[^a-z0-9]+", "-", s).strip("-")
 
 
+def event_path(e, venues):
+    """/events/<artist>-<venue>-<date>/ -- eventPath() in index.html builds the same."""
+    artist = slugify(e["artist"])[:80].strip("-")
+    return f"/events/{artist}-{slugify(venue_name(e, venues))}-{e['date']}/"
+
+
+def venue_path(e, venues):
+    return f"/venues/{slugify(venue_name(e, venues))}/"
+
+
+# Who sells the tickets, by the ticket link's site.
+SELLERS = {
+    "eventim.us": "Eventim", "eventbrite.com": "Eventbrite", "axs.com": "AXS", "dice.fm": "DICE",
+    "ticketmaster.com": "Ticketmaster", "livenation.com": "Live Nation", "speakeasygo.com": "Speakeasy",
+    "oazis.app": "Oazis", "loop1tickets.com": "Loop1", "opendate.io": "Opendate", "ticketleap.com": "Ticketleap",
+    "ticketleap.events": "Ticketleap", "posh.vip": "Posh", "seetickets.us": "See Tickets", "tixr.com": "Tixr",
+    "ra.co": "Resident Advisor", "instagram.com": "Instagram",
+}
+
+
+def seller(url, venues_by_site):
+    host = re.sub(r"^www\.", "", (re.match(r"^https?://([^/]+)", url or "") or [None, ""])[1].lower())
+    for dom, name in SELLERS.items():
+        if host == dom or host.endswith("." + dom):
+            return name
+    for site, name in venues_by_site.items():
+        if host and host == site:
+            return name
+    return host
+
+
 # ---------------------------------------------------------------- markup (mirrors index.html)
 
 def esc(s):
@@ -172,7 +207,8 @@ def card_html(e, venues, base=""):
         f'<div class="thumb">{img_tag(e, venues, base)}</div>'
         '<div class="ev-body">'
         f'<div class="tags">{"".join(genre_pill(g) for g in genres_of(e))}{free_pill}</div>'
-        f'<div class="ev-title">{esc(title)}</div>'
+        + (f'<a class="ev-title" href="{event_path(e, venues)}">{esc(title)}</a>' if e.get("date")
+           else f'<div class="ev-title">{esc(title)}</div>')
         + (f'<div class="lineup">{esc(lineup)}</div>' if lineup else "")
         + f'<div class="meta">{meta}</div>'
         + promo_html(e, venues)
@@ -266,17 +302,37 @@ def list_html(dated, venues, today, base="", fill_months=True):
 
 # ---------------------------------------------------------------- structured data
 
+TIME_RE = r"(\d{1,2})(?::(\d{2}))?\s*([AP])\.?M"
+
+
+def _clock(m, d, after=None):
+    """A matched clock time on the show's night as a Dallas datetime. Hours
+    before the late-night cutoff (and an end before its start) are the next
+    calendar day, since an after-midnight set belongs to the night before."""
+    hour = int(m.group(1)) % 12 + (12 if m.group(3).upper() == "P" else 0)
+    dt = datetime(d.year, d.month, d.day, hour, int(m.group(2) or 0), tzinfo=TZ)
+    if hour < LATE_NIGHT_CUTOFF_HOUR:
+        dt += timedelta(days=1)
+    if after and dt <= after:
+        dt += timedelta(days=1)
+    return dt
+
+
 def start_iso(e):
     """ISO start with the Dallas UTC offset. After-midnight shows are filed
     under the night before, so their real start is the next calendar day."""
-    m = re.search(r"(\d{1,2})(?::(\d{2}))?\s*([AP])\.?M", e.get("time") or "", re.I)
+    m = re.search(TIME_RE, e.get("time") or "", re.I)
     d = parse_date(e["date"])
-    if not m:
-        return d.isoformat()
-    hour = int(m.group(1)) % 12 + (12 if m.group(3).upper() == "P" else 0)
-    if hour < LATE_NIGHT_CUTOFF_HOUR:
-        d += timedelta(days=1)
-    return datetime(d.year, d.month, d.day, hour, int(m.group(2) or 0), tzinfo=TZ).isoformat()
+    return _clock(m, d).isoformat() if m else d.isoformat()
+
+
+def end_iso(e):
+    """The end time, only when the listing gives one ("10 PM - 2 AM")."""
+    times = list(re.finditer(TIME_RE, e.get("time") or "", re.I))
+    if len(times) < 2:
+        return None
+    d = parse_date(e["date"])
+    return _clock(times[1], d, after=_clock(times[0], d)).isoformat()
 
 
 def postal_address(addr):
@@ -291,24 +347,71 @@ def postal_address(addr):
     return a
 
 
+def performers(e):
+    """Headliner plus any lineup the title lists ("X ft. A, B & C")."""
+    title, lineup = split_title(e["artist"])
+    paren = re.search(r"\(([^)]*\b(?:b2b|b3b|vs\.?)\b[^)]*)\)", title, re.I)
+    head = re.sub(r"\s+presents\b.*$", "", re.sub(r"\s*\([^)]*\)", "", title), flags=re.I).strip()
+    names = [head]
+    if paren:
+        names += re.split(r"\s+(?:b2b|b3b|vs\.?)\s+", paren.group(1), flags=re.I)
+    names += [n.strip() for n in re.split(r"\s*(?:,|\+|&| and )\s*", lineup) if n.strip()]
+    return [n for n in dict.fromkeys(names) if n]
+
+
+def long_date(d):
+    dt = parse_date(d)
+    return f"{dt:%A}, {dt:%B} {dt.day}, {dt.year}"
+
+
+def event_description(e, venues):
+    """A plain sentence or two from the listing's own facts."""
+    v = venues.get(e["venue"]) or {}
+    title, lineup = split_title(e["artist"])
+    city = (postal_address(v.get("address")) or {}).get("addressLocality", "Dallas")
+    when = long_date(e["date"]) + (f" at {short_time(e['time'])}" if e.get("time") else "")
+    g = genres_of(e)
+    kind = (" and ".join(g) + " show") if g else "electronic music show"
+    text = f"{title} at {v.get('name', e['venue'])} in {city}, TX on {when}"
+    text += f", with {lineup}." if lineup else "."
+    text += f" A {kind} in Dallas-Fort Worth."
+    if e.get("free"):
+        text += " Free entry."
+    return text
+
+
 def event_ld(e, venues):
     v = venues.get(e["venue"]) or {}
     place = {"@type": "Place", "name": v.get("name", e["venue"])}
     address = postal_address(v.get("address"))
     if address:
         place["address"] = address
+    page = SITE + event_path(e, venues)
     item = {
         "@type": "MusicEvent",
+        "@id": page + "#event",
         "name": e["artist"],
+        "description": event_description(e, venues),
         "startDate": start_iso(e),
+    }
+    end = end_iso(e)
+    if end:
+        item["endDate"] = end
+    item.update({
         "eventStatus": "https://schema.org/EventScheduled",
         "eventAttendanceMode": "https://schema.org/OfflineEventAttendanceMode",
         "location": place,
-        "url": e["direct"],
-    }
+        "url": page,
+    })
     image = e.get("image") or v.get("image")
     if image:
         item["image"] = [image if image.startswith("http") else f"{SITE}/{image}"]
+    people = performers(e)
+    if people:
+        item["performer"] = [{"@type": "PerformingGroup", "name": n} for n in people]
+    item["organizer"] = {"@type": "Organization", "name": v.get("name", e["venue"])}
+    if v.get("site"):
+        item["organizer"]["url"] = v["site"]
     if genres_of(e):
         item["genre"] = genres_of(e) if len(genres_of(e)) > 1 else genres_of(e)[0]
     if e.get("free"):
@@ -328,7 +431,10 @@ def ld_json(obj):
     return json.dumps(obj, ensure_ascii=False, separators=(",", ":")).replace("</", "<\\/")
 
 
-def head_tags(title, description, path, events, venues, extra_ld=None):
+def head_tags(title, description, path, events, venues, extra_ld=None, og_image=None, og_type="website",
+              robots=None):
+    """events: shows the page lists. Each is listed by the address of its own
+    page (where its full MusicEvent data lives), so a show is marked up once."""
     url = SITE + path
     graph = [
         {"@type": "WebSite", "@id": SITE + "/#website", "url": SITE + "/", "name": "DFW EDM",
@@ -339,19 +445,21 @@ def head_tags(title, description, path, events, venues, extra_ld=None):
     ]
     if events:
         graph.append({"@type": "ItemList", "name": title, "itemListElement": [
-            {"@type": "ListItem", "position": i + 1, "item": event_ld(e, venues)} for i, e in enumerate(events)]})
+            {"@type": "ListItem", "position": i + 1, "url": SITE + event_path(e, venues)}
+            for i, e in enumerate(events)]})
     graph += extra_ld or []
     return (
         f"<title>{esc(title)}</title>\n"
         f'<meta name="description" content="{esc(description)}">\n'
-        f'<link rel="canonical" href="{url}">\n'
-        '<meta property="og:type" content="website">\n'
+        + (f'<meta name="robots" content="{robots}">\n' if robots else "")
+        + f'<link rel="canonical" href="{url}">\n'
+        f'<meta property="og:type" content="{og_type}">\n'
         '<meta property="og:site_name" content="DFW EDM">\n'
         f'<meta property="og:title" content="{esc(title)}">\n'
         f'<meta property="og:description" content="{esc(description)}">\n'
         f'<meta property="og:url" content="{url}">\n'
-        f'<meta property="og:image" content="{SITE}/logo.png">\n'
-        '<meta name="twitter:card" content="summary">\n'
+        f'<meta property="og:image" content="{esc(og_image or SITE + "/logo.png")}">\n'
+        f'<meta name="twitter:card" content="{"summary_large_image" if og_image else "summary"}">\n'
         f'<meta name="twitter:title" content="{esc(title)}">\n'
         f'<meta name="twitter:description" content="{esc(description)}">\n'
         f'<script type="application/ld+json">{ld_json({"@context": "https://schema.org", "@graph": graph})}</script>'
@@ -405,6 +513,23 @@ LANDING_CSS = """
     background:var(--field);border:1px solid var(--border);color:var(--sub);font-size:13.5px;font-weight:500;}
   .link-row a:hover{border-color:var(--pink);color:var(--text);}
   .link-row a[aria-current]{background:var(--pink);border-color:var(--pink);color:var(--on-pink);}
+  .show{display:flex;gap:22px;align-items:flex-start;margin-top:18px;flex-wrap:wrap;}
+  .show-flyer{width:260px;max-width:100%;border-radius:14px;overflow:hidden;background:#000;flex:none;}
+  .show-flyer img{width:100%;height:auto;display:block;}
+  .show-info{flex:1;min-width:240px;}
+  .show-info h1{margin-top:0;}
+  .show-info .lineup{color:var(--sub);font-size:15px;margin:0 0 12px;}
+  .facts{margin:14px 0;display:grid;grid-template-columns:auto 1fr;gap:6px 14px;font-size:15px;}
+  .facts dt{color:var(--tertiary);}
+  .facts dd{margin:0;color:var(--text);}
+  .facts a,.show-about a{color:var(--pink);}
+  .show-about{color:var(--sub);font-size:15px;max-width:640px;}
+  .show .actions{margin:16px 0 6px;}
+  .past-note{background:var(--field);border:1px solid var(--border);border-radius:12px;padding:10px 14px;
+    color:var(--sub);font-size:14.5px;margin:16px 0 0;}
+  .past-note a{color:var(--pink);}
+  .more-shows{margin-top:30px;}
+  .more-shows h2{font-size:17px;font-weight:700;margin:0 0 10px;}
   .legal{max-width:680px;color:var(--sub);font-size:15px;}
   .legal h2{color:var(--text);font-size:17px;font-weight:700;margin:26px 0 6px;}
   .legal p,.legal li{margin:0 0 10px;}
@@ -417,7 +542,8 @@ CURRENT = ' aria-current="page"'
 
 
 def landing_page(page, *, path, title, description, h1, intro, addr, events, venues, today,
-                 nav, current_href, fill_months=True, empty_note="", weekly=(), article=""):
+                 nav, current_href, fill_months=True, empty_note="", weekly=(), article="", head=None,
+                 crumbs='<a href="/">All DFW events</a>'):
     base = "/"
     body_list = (list_html(events, venues, today, base, fill_months) if events
                  else f'<p class="no-results">{esc(empty_note)}</p>')
@@ -438,7 +564,7 @@ def landing_page(page, *, path, title, description, h1, intro, addr, events, ven
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <meta name="theme-color" content="#0A0A10">
-{head_tags(title, description, path, events, venues)}
+{head or head_tags(title, description, path, events, venues)}
 <link rel="icon" href="/favicon.ico" sizes="any">
 <link rel="icon" type="image/png" sizes="32x32" href="/favicon-32.png">
 <link rel="apple-touch-icon" href="/apple-touch-icon.png">
@@ -463,8 +589,8 @@ def landing_page(page, *, path, title, description, h1, intro, addr, events, ven
   </div>
 </header>
 <main class="wrap landing">
-  <p class="crumbs"><a href="/">All DFW events</a></p>
-  <h1>{esc(h1)}</h1>
+  <p class="crumbs">{crumbs}</p>
+  {f'<h1>{esc(h1)}</h1>' if h1 else ""}
   {f'<p class="intro">{esc(intro)}</p>' if intro else ""}
   {f'<p class="addr">{esc(addr)}</p>' if addr else ""}
   {article or weekly_block + f'<section aria-label="Upcoming shows">{body_list}</section>'}
@@ -500,6 +626,137 @@ document.querySelectorAll(".fit").forEach(function(el){{
 </body>
 </html>
 """
+
+
+# ---------------------------------------------------------------- show pages
+
+# A show's page stays up this many days after the night (marked as past and
+# kept out of search); after that its address forwards to the venue's page.
+PAST_DAYS = 30
+VENUE_META = "dfw:venue-page"
+
+
+def flyer_tag(e, venues):
+    chain = []
+    for u in (e.get("image"), (venues.get(e["venue"]) or {}).get("image")):
+        if u and u not in chain:
+            chain.append(asset(u, "/"))
+    if not chain:
+        return ""
+    return (f'<div class="show-flyer"><img src="{esc(chain[0])}" alt="{esc(e["artist"])} flyer"'
+            f' data-fallbacks="{esc("|".join(chain[1:]))}" onerror="imgFallback(this)"></div>')
+
+
+def show_page(page, e, data, today, nav, built_venues):
+    venues = data["VENUES"]
+    v = venues.get(e["venue"]) or {}
+    vname = v.get("name", e["venue"])
+    path = event_path(e, venues)
+    vpath = venue_path(e, venues)
+    venue_link = f'<a href="{vpath}">{esc(vname)}</a>' if vpath in built_venues else esc(vname)
+    title, lineup = split_title(e["artist"])
+    past = e["date"] < today
+    city = (postal_address(v.get("address")) or {}).get("addressLocality", "Dallas")
+    dt = parse_date(e["date"])
+    sold_by = seller(e["direct"], {re.sub(r"^www\.", "", (re.match(r"^https?://([^/]+)", x.get("site") or "")
+                                                          or [None, ""])[1].lower()): x["name"]
+                                   for x in venues.values()})
+    about = event_description(e, venues)
+    free_pill = '<span class="pill free">FREE</span>' if e.get("free") else ""
+
+    facts = [("Date", esc(long_date(e["date"])))]
+    if e.get("time"):
+        facts.append(("Time", esc(short_time(e["time"]))))
+    facts.append(("Venue", venue_link + (f'<br>{esc(v["address"])}' if v.get("address") else "")))
+    if genres_of(e):
+        facts.append(("Genre", ", ".join(f'<a href="/genres/{slugify(g)}/">{esc(g)}</a>' for g in genres_of(e))))
+    if e.get("free"):
+        facts.append(("Entry", "Free" + (f" (RSVP on {esc(sold_by)})" if sold_by else "")))
+    elif sold_by:
+        facts.append(("Tickets", f"Sold on {esc(sold_by)}"))
+
+    if e.get("free"):
+        actions = (f'<a class="btn-tickets" href="{esc(e["direct"])}" target="_blank" rel="noopener"'
+                   f' aria-label="Event info: {esc(e["artist"])}">Event info</a>')
+    else:
+        resale = [] if v.get("noResale") else (e.get("resale") or [])
+        links = " &middot; ".join(
+            f'<a href="{esc(r["url"])}" target="_blank" rel="noopener"'
+            f' aria-label="{esc(r["site"])} resale tickets: {esc(e["artist"])}">{esc(r["site"])}</a>' for r in resale)
+        actions = (f'<a class="btn-tickets" href="{esc(e["direct"])}" target="_blank" rel="noopener"'
+                   f' aria-label="Tickets: {esc(e["artist"])}">Get tickets</a>'
+                   + (f'<span class="resale">Resale: {links}</span>' if links else ""))
+
+    more = [x for x in upcoming(data["EVENTS"], today) if x["venue"] == e["venue"] and x is not e][:4]
+    more_html = (
+        f'<section class="more-shows" aria-label="More at {esc(vname)}"><h2>More at {esc(vname)}</h2>'
+        f'<div class="cards">{"".join(card_html(x, venues, "/") for x in more)}</div></section>' if more else "")
+    past_note = (f'<p class="past-note">This show was on {esc(long_date(e["date"]))}. '
+                 + (f'See <a href="{vpath}">upcoming shows at {esc(vname)}</a> or ' if vpath in built_venues else "See ")
+                 + '<a href="/dallas-edm-shows/">every upcoming Dallas EDM show</a>.</p>') if past else ""
+    article = (
+        past_note
+        + '<article class="show">'
+        + flyer_tag(e, venues)
+        + '<div class="show-info">'
+        f'<div class="tags">{"".join(genre_pill(g) for g in genres_of(e))}{free_pill}</div>'
+        f'<h1>{esc(title)}</h1>'
+        + (f'<p class="lineup">with {esc(lineup)}</p>' if lineup else "")
+        + '<dl class="facts">' + "".join(f"<dt>{k}</dt><dd>{val}</dd>" for k, val in facts) + "</dl>"
+        + ("" if past else promo_html(e, venues) + f'<div class="actions">{actions}</div>')
+        + f'<p class="show-about">{esc(about)}'
+        + ("" if e.get("free") else
+           f" Tickets are sold by {esc(sold_by or 'the promoter')}, not by DFW EDM; check the seller for "
+           "prices, age limits and set times.")
+        + "</p></div></article>"
+        + more_html
+    )
+    head_title = f"{e['artist']} – {vname}, {city} – {dt:%b} {dt.day}, {dt.year} | DFW EDM"
+    description = about + ("" if past else " Date, time, venue and tickets.")
+    head = head_tags(head_title, description, path, [], venues,
+                     extra_ld=[] if past else [event_ld(e, venues)],
+                     og_image=(e.get("image") and SITE + "/" + e["image"] if e.get("image") and
+                               not e["image"].startswith("http") else e.get("image")),
+                     robots="noindex" if past else None)
+    head = head.replace(f'<link rel="canonical"', f'<meta name="{VENUE_META}" content="{vpath}">\n<link rel="canonical"', 1)
+    return landing_page(
+        page, path=path, title=head_title, description=description, h1="", intro="", addr="",
+        events=[], venues=venues, today=today, nav=nav, current_href=None, article=article, head=head,
+        crumbs=f'<a href="/">All DFW events</a> &rsaquo; '
+               + (f'<a href="{vpath}">{esc(vname)}</a>' if vpath in built_venues else esc(vname)))
+
+
+def build_show_pages(page, data, today, nav, built_venues):
+    """(rel, html, in_sitemap) for every dated show from PAST_DAYS ago on."""
+    venues, cutoff, out, seen = data["VENUES"], add_days(today, -PAST_DAYS), [], set()
+    for e in sorted((x for x in data["EVENTS"] if x.get("date") and x["date"] >= cutoff),
+                    key=lambda x: (x["date"], x["artist"])):
+        rel = event_path(e, venues).lstrip("/") + "index.html"
+        if rel in seen:  # same show listed twice: the first copy gets the page
+            continue
+        seen.add(rel)
+        out.append((rel, show_page(page, e, data, today, nav, built_venues), e["date"] >= today))
+    return out
+
+
+def forward_stale(dirname, keep, fallback="/dallas-edm-shows/", built=()):
+    """Pages that are no longer built (a venue or genre with no upcoming shows,
+    a show long past or taken off the calendar) become forwarding pages, so
+    their old addresses never break. A show forwards to its venue's page."""
+    root = os.path.join(ROOT, dirname)
+    if not os.path.isdir(root):
+        return
+    for slug in sorted(os.listdir(root)):
+        rel = f"{dirname}/{slug}/index.html"
+        path = os.path.join(ROOT, rel)
+        if rel in keep or not os.path.isfile(path):
+            continue
+        with open(path, encoding="utf-8") as f:
+            old = f.read()
+        if "This page moved to" in old:  # already forwards
+            continue
+        m = re.search(rf'<meta name="{VENUE_META}" content="([^"]+)">', old)
+        write(rel, forwarding_page(m.group(1) if m and m.group(1) in built else fallback))
 
 
 def write(rel, content):
@@ -622,23 +879,7 @@ def build_landing_pages(page, data, today):
                    + (f" and {len(wk)} weekly night{'s' if len(wk) != 1 else ''}." if wk else ".")),
             addr=v.get("address") or "", events=evs, venues=venues, today=today, nav=nav, current_href=href,
             weekly=wk, empty_note=f"No dated shows at {v['name']} right now.")))
-    return pages
-
-
-def remove_stale(dirname, keep):
-    """Delete landing pages for genres / venues that no longer have shows."""
-    root = os.path.join(ROOT, dirname)
-    if not os.path.isdir(root):
-        return
-    for slug in os.listdir(root):
-        if f"{dirname}/{slug}/index.html" not in keep:
-            path = os.path.join(root, slug, "index.html")
-            if os.path.exists(path):
-                os.remove(path)
-            try:
-                os.rmdir(os.path.join(root, slug))
-            except OSError:
-                pass
+    return pages, nav
 
 
 # ---------------------------------------------------------------- legal pages
@@ -714,6 +955,12 @@ CONCERT_VENUES = {"silo", "bombfactory", "studiofactory", "deepellumartco", "toy
 # Google (canonical) which address to index. Not listed in the sitemap.
 MOVED = {
     "dallas-edm-events/": "/dallas-edm-shows/",
+    # Venue and genre pages that went away when they had no upcoming shows
+    # (before pages forwarded on their own). Rebuilt as normal pages if
+    # shows come back.
+    "venues/longhorn-ballroom/": "/dallas-edm-shows/",
+    "venues/the-studio-at-the-bomb-factory/": "/dallas-edm-shows/",
+    "genres/downtempo/": "/dallas-edm-shows/",
 }
 
 
@@ -737,24 +984,32 @@ def main():
     if page != original:
         write("index.html", page)
 
-    pages = build_landing_pages(page, data, today)
-    keep = {rel for rel, _ in pages}
-    remove_stale("genres", keep)
-    remove_stale("venues", keep)
+    pages, nav = build_landing_pages(page, data, today)
+    built_venues = {"/" + rel[: -len("index.html")] for rel, _ in pages if rel.startswith("venues/")}
+    shows = build_show_pages(page, data, today, nav, built_venues)
+    keep = {rel for rel, _ in pages} | {rel for rel, _, _ in shows}
     for rel, content in pages:
         write(rel, content)
+    for rel, content, _ in shows:
+        write(rel, content)
     for old, target in MOVED.items():
-        write(old + "index.html", forwarding_page(target))
+        if old + "index.html" not in keep:
+            write(old + "index.html", forwarding_page(target))
+    forward_stale("genres", keep)
+    forward_stale("venues", keep)
+    forward_stale("events", keep, built=built_venues)
 
     lastmod = now_ct().date().isoformat()
-    urls = ["/"] + ["/" + rel[: -len("index.html")] for rel, _ in pages]
+    urls = (["/"] + ["/" + rel[: -len("index.html")] for rel, _ in pages]
+            + ["/" + rel[: -len("index.html")] for rel, _, listed in shows if listed])
     write("sitemap.xml", '<?xml version="1.0" encoding="UTF-8"?>\n'
           '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n'
           + "".join(f"  <url><loc>{SITE}{u}</loc><lastmod>{lastmod}</lastmod>"
                     f"<changefreq>daily</changefreq></url>\n" for u in urls)
           + "</urlset>\n")
     write("robots.txt", f"User-agent: *\nAllow: /\n\nSitemap: {SITE}/sitemap.xml\n")
-    print(f"Updated the homepage <head>; built {len(pages)} landing page(s), sitemap with {len(urls)} URL(s).")
+    print(f"Updated the homepage <head>; built {len(pages)} landing page(s), {len(shows)} show page(s), "
+          f"sitemap with {len(urls)} URL(s).")
 
 
 if __name__ == "__main__":
