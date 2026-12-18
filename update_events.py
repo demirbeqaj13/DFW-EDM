@@ -1141,6 +1141,10 @@ def _is_index_url(url):
     """A venue's generic events / news / tickets page rather than one show's page."""
     if url in VENUE_FALLBACK_LINKS:
         return True
+    # A venue's own site (Green Elephant's is ".../blank") is its calendar,
+    # not one show's page.
+    if _ticket_id(url) in {_ticket_id(v["site"]) for v in VENUES.values()}:
+        return True
     path = re.sub(r"^https?://[^/]+", "", _ticket_id(url))
     return path in ("", "/") or bool(re.search(r"/(events?|shows|calendar|buytickets|tickets|blogs/news|pages/events-tickets)$", path))
 
@@ -1186,9 +1190,10 @@ def dedupe_events(events, generic_images):
             match["focus"], match["focus_src"] = e.get("focus"), e.get("focus_src")
         dropped.append(f'{e.get("artist")} (dup of {match.get("artist")}, {e.get("venue")} {e.get("date")})')
     # The same show filed on two dates a day apart ("Lumasi - Nebula Tour",
-    # Green Elephant, Dec 18 and 19): same act name and flyer, and only one
-    # copy links to the show itself -- that one's date wins. A real two-night
-    # run, each night with its own page, is left alone.
+    # Green Elephant, Dec 18 and 19): same act name, the same flyer or the
+    # very same title, and only one copy links to the show itself -- that
+    # one's date wins. A real two-night run, each night with its own page, is
+    # left alone.
     for e in list(kept):
         for other in kept:
             if (other is e or other.get("venue") != e.get("venue") or not e.get("date") or not other.get("date")
@@ -1198,7 +1203,8 @@ def dedupe_events(events, generic_images):
             same_flyer = (e.get("image") and _flyer_key(e["image"]) == _flyer_key(other.get("image"))
                           and is_acceptable_flyer(e, e["image"], generic_images))
             weak = lambda x: _is_index_url(x.get("direct")) or bool(_NON_EVENT_LINK.search(x.get("direct") or ""))
-            if same_name and same_flyer and weak(e) and not weak(other):
+            same_title = (e.get("artist") or "").strip().lower() == (other.get("artist") or "").strip().lower()
+            if same_name and (same_flyer or same_title) and weak(e) and not weak(other):
                 kept.remove(e)
                 dropped.append(f'{e.get("artist")} on {e["date"]} (same show as {other["date"]}, {e.get("venue")})')
                 break
