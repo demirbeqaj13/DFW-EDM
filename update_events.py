@@ -2229,6 +2229,10 @@ def fill_site_flyers(events, venue_images):
 # cards' black image box. readable_venue_logos() saves a copy of such a logo
 # on a light square in the repo (img/venues/) and the site shows that copy.
 VENUE_LOGO_DIR = "img/venues"
+# Logos that bring their own dark plate with light lettering (CTRL Room's
+# black box with white type): their copy goes on black, not a light square,
+# so the card reads as one black tile.
+LOGOS_ON_BLACK = {"ctrlroom"}
 
 
 def readable_logo(key, url):
@@ -2259,13 +2263,14 @@ def readable_logo(key, url):
         return None  # light artwork: fine on black
     h, w = img.shape[:2]
     side = int(max(h, w) * 1.3)
-    canvas = np.full((side, side, 3), 244, np.float64)  # near-white square
+    shade = 0 if key in LOGOS_ON_BLACK else 244  # black, else a near-white square
+    canvas = np.full((side, side, 3), shade, np.float64)
     y, x = (side - h) // 2, (side - w) // 2
     region = canvas[y:y + h, x:x + w]
     canvas[y:y + h, x:x + w] = region * (1 - alpha[..., None]) + img[:, :, :3] * alpha[..., None]
     os.makedirs(os.path.join(SCRIPT_DIR, VENUE_LOGO_DIR), exist_ok=True)
     cv2.imwrite(os.path.join(SCRIPT_DIR, rel), canvas.astype(np.uint8))
-    print(f"Venue logo: {key} is dark on transparent; saved a light-backed copy ({rel}).")
+    print(f"Venue logo: {key} is dark on transparent; saved a {'black' if shade == 0 else 'light'}-backed copy ({rel}).")
     return rel
 
 
