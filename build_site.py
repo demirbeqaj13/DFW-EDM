@@ -1018,7 +1018,9 @@ def main():
     page = build_home_head(original, data, today)
     pages, nav = build_landing_pages(page, data, today)
     page = build_home_body(page, data, today, nav)
-    body = lambda p: _outside_blocks(p)[p.index("</head>"):]
+    def body(p):
+        p = _outside_blocks(p)
+        return p[p.index("</head>"):]
     assert body(page) == body(original), "build must only change the homepage's marked blocks"
     if page != original:
         write("index.html", page)
