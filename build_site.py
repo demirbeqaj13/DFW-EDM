@@ -494,6 +494,43 @@ def build_home_head(page, data, today):
         HOME_TITLE, home_description(data["VENUES"], dated), "/", dated, data["VENUES"]) + "\n")
 
 
+# The homepage's own HTML lists this many days of shows (the script then
+# redraws the whole calendar), so search engines see real listings and links
+# without the page repeating the full /dallas-edm-shows/ calendar.
+HOME_LIST_DAYS = 14
+
+
+def build_home_body(page, data, today, nav):
+    """Fill the homepage's marked body blocks: a heading and summary, the
+    weekly nights, the next two weeks of shows, and links to every landing
+    page. The page's script replaces the weekly and show blocks with the full
+    interactive calendar; nothing outside the markers changes."""
+    venues, events = data["VENUES"], data["EVENTS"]
+    dated = upcoming(events, today)
+    weekly = [e for e in events if not e.get("date") and is_weekly(e)]
+    soon = [e for e in dated if e["date"] < add_days(today, HOME_LIST_DAYS)]
+    n_venues = len({e["venue"] for e in dated})
+    intro = ('<h1>Dallas-Fort Worth EDM events</h1>'
+             f'<p>{len(dated)} upcoming electronic shows at {n_venues} venues across Dallas-Fort Worth'
+             f'{f", plus {len(weekly)} weekly nights" if weekly else ""}: house, techno, dubstep, drum &amp; bass '
+             'and more, with dates, times and ticket links from each venue&#39;s own calendar.</p>')
+    links = (f'<p class="link-row"><a href="/dallas-edm-shows/">See all {len(dated)} upcoming Dallas EDM shows</a></p>'
+             + "".join(
+                 f'<nav class="link-group" aria-label="{esc(label)}"><h2>{esc(label)}</h2><div class="link-row">'
+                 + "".join(f'<a href="{href}">{esc(text)}</a>' for href, text in group)
+                 + "</div></nav>"
+                 for label, group in nav if group))
+    page = replace_block(page, "seo:intro", intro)
+    page = replace_block(page, "seo:weekly", "".join(weekly_html(e, venues) for e in weekly))
+    page = replace_block(page, "seo:list", list_html(soon, venues, today) if soon else "")
+    return replace_block(page, "seo:links", links)
+
+
+def _outside_blocks(page):
+    """The homepage with every <!--seo:...--> block emptied."""
+    return re.sub(r"(<!--(seo:[\w-]+)-->).*?(<!--/\2-->)", r"\1\3", page, flags=re.S)
+
+
 # ---------------------------------------------------------------- landing pages
 
 def site_css(page):
@@ -979,12 +1016,12 @@ def main():
     with open(os.path.join(ROOT, "index.html"), encoding="utf-8") as f:
         original = f.read()
     page = build_home_head(original, data, today)
-    body = lambda p: p[p.index("</head>"):]
-    assert body(page) == body(original), "build must never change the homepage body"
+    pages, nav = build_landing_pages(page, data, today)
+    page = build_home_body(page, data, today, nav)
+    body = lambda p: _outside_blocks(p)[p.index("</head>"):]
+    assert body(page) == body(original), "build must only change the homepage's marked blocks"
     if page != original:
         write("index.html", page)
-
-    pages, nav = build_landing_pages(page, data, today)
     built_venues = {"/" + rel[: -len("index.html")] for rel, _ in pages if rel.startswith("venues/")}
     shows = build_show_pages(page, data, today, nav, built_venues)
     keep = {rel for rel, _ in pages} | {rel for rel, _, _ in shows}
