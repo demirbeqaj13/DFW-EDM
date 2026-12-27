@@ -1149,6 +1149,11 @@ def _is_index_url(url):
     return path in ("", "/") or bool(re.search(r"/(events?|shows|calendar|buytickets|tickets|blogs/news|pages/events-tickets)$", path))
 
 
+# How far apart two copies of one show (same act, same flyer) can be filed
+# and still be treated as one misdated show.
+MISDATED_COPY_MAX_DAYS = 31
+
+
 def dedupe_events(events, generic_images):
     """Drop duplicate listings of the same show, keeping the first one (this
     run's research comes before carried-forward events) and filling any
@@ -1189,22 +1194,27 @@ def dedupe_events(events, generic_images):
             match["direct"], match["image"] = e["direct"], e["image"]
             match["focus"], match["focus_src"] = e.get("focus"), e.get("focus_src")
         dropped.append(f'{e.get("artist")} (dup of {match.get("artist")}, {e.get("venue")} {e.get("date")})')
-    # The same show filed on two dates a day apart ("Lumasi - Nebula Tour",
-    # Green Elephant, Dec 18 and 19): same act name, the same flyer or the
-    # very same title, and only one copy links to the show itself -- that
-    # one's date wins. A real two-night run, each night with its own page, is
-    # left alone.
+    # The same show filed on two dates: only one copy links to the show
+    # itself, and that one's date wins.
+    #  * A day apart ("Lumasi - Nebula Tour", Green Elephant, Dec 18 and 19):
+    #    same act name, plus the same flyer or the very same title.
+    #  * Up to a month apart (Taiki Nulight, Deep Ellum Art Co, Jan 13 and 23,
+    #    the venue's calendar misread): same act name and the very same flyer,
+    #    whose image is that one show's.
+    # A real run of nights, each with its own page, is left alone.
     for e in list(kept):
         for other in kept:
-            if (other is e or other.get("venue") != e.get("venue") or not e.get("date") or not other.get("date")
-                    or abs((date.fromisoformat(e["date"]) - date.fromisoformat(other["date"])).days) != 1):
+            if (other is e or other.get("venue") != e.get("venue") or not e.get("date") or not other.get("date")):
+                continue
+            gap = abs((date.fromisoformat(e["date"]) - date.fromisoformat(other["date"])).days)
+            if not 1 <= gap <= MISDATED_COPY_MAX_DAYS:
                 continue
             same_name = _show_words(e.get("artist")) and _show_words(e.get("artist")) == _show_words(other.get("artist"))
             same_flyer = (e.get("image") and _flyer_key(e["image"]) == _flyer_key(other.get("image"))
                           and is_acceptable_flyer(e, e["image"], generic_images))
             weak = lambda x: _is_index_url(x.get("direct")) or bool(_NON_EVENT_LINK.search(x.get("direct") or ""))
             same_title = (e.get("artist") or "").strip().lower() == (other.get("artist") or "").strip().lower()
-            if same_name and (same_flyer or same_title) and weak(e) and not weak(other):
+            if same_name and (same_flyer or (gap == 1 and same_title)) and weak(e) and not weak(other):
                 kept.remove(e)
                 dropped.append(f'{e.get("artist")} on {e["date"]} (same show as {other["date"]}, {e.get("venue")})')
                 break
