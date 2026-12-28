@@ -1218,6 +1218,25 @@ def dedupe_events(events, generic_images):
                 kept.remove(e)
                 dropped.append(f'{e.get("artist")} on {e["date"]} (same show as {other["date"]}, {e.get("venue")})')
                 break
+    # One show filed under both SILO and Ductwork (same building) on the same
+    # night: same act, and only one copy links to the show's own ticket page
+    # (Max Dean b2b Luke Dean on Jan 1: SILO's Eventim page vs Ductwork's
+    # general SeeTickets listing). That copy is kept, and with it its venue.
+    weak = lambda x: _is_index_url(x.get("direct")) or bool(_NON_EVENT_LINK.search(x.get("direct") or ""))
+    for e in list(kept):
+        for other in kept:
+            if (other is e or not e.get("date") or other.get("date") != e["date"]
+                    or other.get("venue") == e.get("venue")
+                    or {e.get("venue"), other.get("venue")} - SAME_BUILDING):
+                continue
+            words = _show_words(e.get("artist"))
+            if words and words == _show_words(other.get("artist")) and weak(e) and not weak(other):
+                for field in ("stubhub", "stubhub_checked", "genre2", "genres_checked"):
+                    if not other.get(field) and e.get(field):
+                        other[field] = e[field]
+                kept.remove(e)
+                dropped.append(f'{e.get("artist")} under {e.get("venue")} (same show as {other.get("venue")}, {e["date"]})')
+                break
     if dropped:
         print(f"Removed {len(dropped)} duplicate listing(s): " + "; ".join(dropped))
     return kept
