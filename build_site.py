@@ -777,9 +777,8 @@ def build_show_pages(page, data, today, nav, built_venues):
 
 
 def forward_stale(dirname, keep, fallback="/dallas-edm-shows/", built=()):
-    """Pages that are no longer built (a venue or genre with no upcoming shows,
-    a show long past or taken off the calendar) become forwarding pages, so
-    their old addresses never break. A show forwards to its venue's page."""
+    """Venue and genre pages that are no longer built (no upcoming shows)
+    become forwarding pages, so their old addresses never break."""
     root = os.path.join(ROOT, dirname)
     if not os.path.isdir(root):
         return
@@ -792,8 +791,65 @@ def forward_stale(dirname, keep, fallback="/dallas-edm-shows/", built=()):
             old = f.read()
         if "This page moved to" in old:  # already forwards
             continue
-        m = re.search(rf'<meta name="{VENUE_META}" content="([^"]+)">', old)
-        write(rel, forwarding_page(m.group(1) if m and m.group(1) in built else fallback))
+        write(rel, forwarding_page(fallback))
+
+
+def _words(slug):
+    return {w for w in slug.split("-") if w and w not in {"at", "the", "ft", "feat", "w", "x", "and", "b2b", "presents"}}
+
+
+def show_forward_target(slug, shows, venue_slugs, built_venues):
+    """Where an old show address should send people. When an update rewords a
+    show's title (or fixes its date), its address changes; the old one goes to
+    the show's current page: the same venue and night, or the same venue
+    within a month when the titles share most words. Otherwise the venue's
+    page, else the full calendar."""
+    m = re.match(r"^(.*)-(\d{4}-\d{2}-\d{2})$", slug)
+    if not m:
+        return "/dallas-edm-shows/"
+    head, day = m.groups()
+    vslug = next((v for v in sorted(venue_slugs, key=len, reverse=True) if head.endswith("-" + v)), None)
+    if not vslug:
+        return "/dallas-edm-shows/"
+    words = _words(head[: -len(vslug) - 1])
+
+    def overlap(other):
+        o = _words(other)
+        return len(words & o) / max(1, min(len(words), len(o)))
+
+    # Same night, same act, venue corrected (SILO vs Ductwork at SILO).
+    moved = [x for x in shows if x[2] == day and x[1] != vslug and words and overlap(x[3]) == 1]
+    if len(moved) == 1:
+        return moved[0][0]
+    here = [x for x in shows if x[1] == vslug]
+    same_night = [x for x in here if x[2] == day]
+    if len(same_night) == 1 and (overlap(same_night[0][3]) > 0 or not words):
+        return same_night[0][0]
+    near = [x for x in here if abs((parse_date(x[2]) - parse_date(day)).days) <= 31]
+    scored = sorted(((overlap(x[3]), -abs((parse_date(x[2]) - parse_date(day)).days), x[0]) for x in near),
+                    reverse=True)
+    if scored and scored[0][0] >= 0.5:
+        return scored[0][2]
+    vpath = f"/venues/{vslug}/"
+    return vpath if vpath in built_venues else "/dallas-edm-shows/"
+
+
+def forward_old_shows(keep, shows, venue_slugs, built_venues):
+    """Every show address no longer built -- a past show, one taken off the
+    calendar, or one whose title changed -- forwards to its best match. Old
+    forwards are re-pointed too, so they follow later changes."""
+    root = os.path.join(ROOT, "events")
+    if not os.path.isdir(root):
+        return
+    for slug in sorted(os.listdir(root)):
+        rel = f"events/{slug}/index.html"
+        if rel in keep or not os.path.isfile(os.path.join(ROOT, rel)):
+            continue
+        page = forwarding_page(show_forward_target(slug, shows, venue_slugs, built_venues))
+        with open(os.path.join(ROOT, rel), encoding="utf-8") as f:
+            if f.read() == page:
+                continue
+        write(rel, page)
 
 
 def write(rel, content):
@@ -1036,7 +1092,12 @@ def main():
             write(old + "index.html", forwarding_page(target))
     forward_stale("genres", keep)
     forward_stale("venues", keep)
-    forward_stale("events", keep, built=built_venues)
+    venues = data["VENUES"]
+    live = [(event_path(e, venues), slugify(venue_name(e, venues)), e["date"],
+             slugify(e["artist"])[:80].strip("-"))
+            for e in data["EVENTS"] if e.get("date")
+            and event_path(e, venues).lstrip("/") + "index.html" in keep]
+    forward_old_shows(keep, live, {slugify(v["name"]) for v in venues.values()}, built_venues)
 
     lastmod = now_ct().date().isoformat()
     urls = (["/"] + ["/" + rel[: -len("index.html")] for rel, _ in pages]
