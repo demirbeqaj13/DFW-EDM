@@ -2106,6 +2106,12 @@ OWNER_CORRECTIONS = [
 OWNER_ADDITIONS = [
     {"artist": "All Girls All House Vol. 5", "venue": "ctrlroom", "date": "2026-12-11", "time": "10:00 PM",
      "genre": "House", "direct": "https://spkeasy.com/CTRL-Room-Dallas/All-Girls-All-House-Vol.-5-at-CTRL-Room-12.11.26?eid=EVE-9GTBCL", "image": None, "free": True},  # FREE RSVP on its Speakeasy page
+    # Project: Reset at Sounders, Jan 1 & 2 2027: free RSVP on Oazis, 18+; lineups and flyer from Sounders' post
+    # (the flyer is saved in the repo, so flyer passes keep it).
+    {"artist": "Project: Reset (Day 1) ft. Rave Ref, LVNACY, CETTE, Blitz", "venue": "sounders", "date": "2027-01-01", "time": "10:00 PM - 2:00 AM",
+     "genre": "Dubstep", "genre2": "Bass", "direct": "https://oazis.app/en/event/project-reset", "image": "img/flyers/project-reset-2027-01.jpg", "focus": "50% 50%", "free": True},
+    {"artist": "Project: Reset (Day 2) ft. Third Lion, Reckless Ryan", "venue": "sounders", "date": "2027-01-02", "time": "10:00 PM - 2:00 AM",
+     "genre": "Dubstep", "genre2": "Bass", "direct": "https://oazis.app/en/event/project-reset-dallas", "image": "img/flyers/project-reset-2027-01.jpg", "focus": "50% 50%", "free": True},
 ]
 
 
